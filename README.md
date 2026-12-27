@@ -306,6 +306,7 @@ Free services sleep when unused, so the first request can take a minute.
 - **The register is incomplete.** Removed chargers are not listed, and operators report late, so recent months are probably undercounted.
 - **Past counts are reconstructed** from one register published in December 2026, not from the registers of each year.
 - **Travel times are rough,** calculated between neighbouring hexagons rather than on real streets.
+- **Only load a `model.bin` you trust.** It is a Python pickle, which can run code when opened. LightGBM up to 4.7.0 also has a flaw that a manipulated model file can exploit ([CVE-2026-92786](https://nvd.nist.gov/vuln/detail/CVE-2026-92786)), with no fixed release as of December 2026. Visitors of the service cannot supply a model.
 
 ## 10. Project files
 

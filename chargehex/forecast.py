@@ -100,6 +100,8 @@ class Forecast:
     """Scores every hexagon at start-up, so that requests are simple lookups."""
 
     def __init__(self, model_path: Path, features_path: Path):
+        # Only open files you trust: a pickle can run code, and LightGBM does not check the trees
+        # it reads (CVE-2026-92786).
         with model_path.open("rb") as file:
             bundle = pickle.load(file)
         self.model = bundle["model"]
