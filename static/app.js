@@ -39,6 +39,8 @@ const hexLayer = L.geoJSON(null, {
 }).addTo(map);
 let selection = null;
 let latestView = 0;
+let latestForecast = 0;
+const MAP_ERROR = "The map could not be loaded. Move the map to try again.";
 
 async function loadHexagons() {
   const request = ++latestView;
@@ -53,6 +55,7 @@ async function loadHexagons() {
     if (!response.ok) throw new Error(response.statusText);
     const data = await response.json();
     if (request !== latestView) return; // the map moved on in the meantime
+    if (byId("message").textContent === MAP_ERROR) byId("message").textContent = "";
     hexLayer.clearLayers();
     hexLayer.addData(data);
     selection?.bringToFront();
@@ -60,7 +63,7 @@ async function loadHexagons() {
       ? `Each hexagon covers ${AREA[7]}.`
       : `Averages over larger hexagons (${AREA[data.resolution]}). Zoom in for detail.`;
   } catch {
-    byId("message").textContent = "The map could not be loaded. Move the map to try again.";
+    if (request === latestView) byId("message").textContent = MAP_ERROR;
   }
 }
 
@@ -92,6 +95,7 @@ function showResult(result) {
 }
 
 async function forecast(lat, lon, zoom) {
+  const request = ++latestForecast;
   byId("message").textContent = "";
   byId("coordinates").value = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   if (zoom) map.setView([lat, lon], zoom);
@@ -101,11 +105,14 @@ async function forecast(lat, lon, zoom) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ lat, lon }),
     });
-    if (response.ok) return showResult(await response.json());
+    const result = response.ok ? await response.json() : null;
+    if (request !== latestForecast) return; // another place was chosen in the meantime
+    if (result) return showResult(result);
     byId("result").hidden = true;
     byId("message").textContent = response.status === 404
       ? "That point is outside Germany." : "The forecast failed. Check the coordinates.";
   } catch {
+    if (request !== latestForecast) return;
     byId("message").textContent = "The service did not answer. Please try again.";
   }
 }
@@ -132,6 +139,7 @@ map.on("click", ({ latlng }) => forecast(latlng.lat, latlng.lng));
 map.on("moveend", loadHexagons);
 loadHexagons();
 fetch("/health").then((r) => r.json()).then((health) => {
-  const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+  const day = (iso) => new Date(iso).toLocaleDateString(
+    "en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
   byId("window").textContent = ` (${day(health.forecast_start)} to ${day(health.forecast_end)})`;
 }).catch(() => {});

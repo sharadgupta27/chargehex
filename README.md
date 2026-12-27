@@ -38,7 +38,7 @@ All sources are free and need no account.
 |---|---|
 | [Charging register](https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/start.html), Bundesnetzagentur, 8 December 2026 | Target and charging history |
 | [Census 2022](https://www.zensus2022.de/DE/Ergebnisse-des-Zensus/gitterzellen.html), 1 km grids | Residents, rent, home ownership, apartment buildings, age |
-| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date | About 490,000 shops of every kind, fuel stations and hotels, with their chain and position; motorways |
+| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date | Shops of every kind, fuel stations and hotels (485,000 to 535,000 per date), with their chain and position; motorways |
 | [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), satellite land cover | Built-up, tree and crop shares |
 | [BKG VG250](https://gdz.bkg.bund.de/index.php/default/verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html) | National border, federal states |
 
@@ -263,7 +263,7 @@ Check it from a second terminal, or open <http://localhost:9696>:
 uv run python scripts/test_api.py
 ```
 
-The image contains only the runtime packages, the model and the newest feature table, and it runs as a non-root user. It needs about 310 MB of memory.
+The image contains only the runtime packages, the model and the newest feature table, and it runs as a non-root user. It uses up to about 350 MB of memory under heavy load, so give it 512 MB.
 
 ## 8. Deployment
 

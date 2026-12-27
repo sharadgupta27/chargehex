@@ -17,6 +17,8 @@ from chargehex.grid import to_cell
 
 MAP_RESOLUTIONS = (4, 5, 6, 7)
 MAX_MAP_CELLS = 4000
+MAX_CACHED_VIEWS = 8  # a large view takes about 5 MB, and the container has 512 MB in total
+KM_PER_DEGREE = 111.2  # of latitude
 
 # How the most influential features are described to people.
 LABELS = {
@@ -174,13 +176,19 @@ class Forecast:
             "boundary": h3.cell_to_boundary(cell),
         }
 
-    @lru_cache(maxsize=256)  # noqa: B019 - one instance lives as long as the process
+    @lru_cache(maxsize=MAX_CACHED_VIEWS)  # noqa: B019 - one instance lives as long as the process
     def hexagons(self, west: float, south: float, east: float, north: float, zoom: int) -> dict:
         """GeoJSON of the hexagons in view, as detailed as the zoom level and size limit allow."""
         wanted = 7 if zoom >= 11 else 6 if zoom >= 9 else 5 if zoom >= 6 else 4
         for resolution in range(wanted, MAP_RESOLUTIONS[0] - 1, -1):
             level = self._levels[resolution]
-            view = level[level["lat"].between(south, north) & level["lon"].between(west, east)]
+            # Centres just outside the view belong to hexagons that still reach into it.
+            reach = 1.3 * h3.average_hexagon_edge_length(resolution, unit="km") / KM_PER_DEGREE
+            reach_lon = reach / np.cos(np.radians(55))  # Germany's north, where degrees are short
+            view = level[
+                level["lat"].between(south - reach, north + reach)
+                & level["lon"].between(west - reach_lon, east + reach_lon)
+            ]
             if len(view) <= MAX_MAP_CELLS:
                 break
         features = []
