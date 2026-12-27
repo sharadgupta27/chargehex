@@ -44,7 +44,9 @@ class Factor(BaseModel):
     feature: str
     label: str
     value: float | None = Field(description="Feature value, or null if unknown")
-    effect: float = Field(description="Push on the forecast in log-odds; positive raises it")
+    effect: float = Field(
+        description="Push on the LightGBM half of the forecast, in log-odds; positive raises it"
+    )
 
 
 class Prediction(BaseModel):

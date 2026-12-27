@@ -11,6 +11,7 @@ import h3
 import numpy as np
 import pandas as pd
 
+from chargehex.blend import blend
 from chargehex.config import HORIZON_MONTHS
 from chargehex.grid import to_cell
 
@@ -55,6 +56,17 @@ LABELS = {
     "cost_to_junction_min": "Approx. minutes to a motorway junction",
     "cost_to_fast_charger_min": "Approx. minutes to a fast charger",
     "cost_to_city_min": "Approx. minutes to a dense urban area",
+    "supermarkets_unserved": "Supermarkets here without a charger",
+    "fuel_stations_unserved": "Fuel stations here without a charger",
+    "hotels_unserved": "Hotels here without a charger",
+    "car_dealers_unserved": "Car dealers here without a charger",
+    "diy_stores_unserved": "DIY stores here without a charger",
+    "chain_rollout": "Sites expected to be equipped at their chains' pace",
+    "chain_rate_max": "Fastest chain rollout among sites without a charger",
+    "chain_share_max": "Highest equipped share of a chain with a site still to go",
+    "operator_growth_max": "Growth of the fastest growing charging company here (log)",
+    "operator_growth_mean": "Average growth of the charging companies here (log)",
+    "operator_size_max": "Size of the largest charging company here (log)",
 }
 
 
@@ -80,7 +92,11 @@ class Forecast:
         end = cutoff + pd.DateOffset(months=HORIZON_MONTHS) - pd.Timedelta(days=1)
         self.window_end: dt.date = end.date()
 
-        table["probability"] = self.model.predict_proba(table[self.features], num_threads=1)[:, 1]
+        network: pd.Series = bundle["network_probability"]
+        if bundle["network_cutoff"] != cutoff or not network.index.equals(table.index):
+            raise ValueError("model.bin does not belong to this feature table: run train.py again")
+        trees = self.model.predict_proba(table[self.features], num_threads=1)[:, 1]
+        table["probability"] = blend(trees, network)
         table["rank"] = table["probability"].rank(ascending=False, method="first").astype(int)
         self.table = table
         self._levels = {resolution: self._aggregate(resolution) for resolution in MAP_RESOLUTIONS}
@@ -98,7 +114,7 @@ class Forecast:
         return level
 
     def explain(self, cell: str, top: int = 5) -> list[dict]:
-        """Features that moved this forecast most, as SHAP values in log-odds."""
+        """Features that moved the LightGBM half of the forecast most (SHAP values, log-odds)."""
         row = self.table.loc[[cell], self.features]
         effects = self.model.predict_proba(row, pred_contrib=True, num_threads=1)[0][:-1]
         factors = []

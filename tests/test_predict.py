@@ -70,4 +70,4 @@ def test_map_page_is_served():
 
 
 def test_every_feature_has_a_label():
-    assert set(LABELS) == set(config.FEATURES)
+    assert set(LABELS) == set(config.FEATURES + config.SITE_FEATURES)

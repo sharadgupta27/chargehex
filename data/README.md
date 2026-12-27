@@ -5,6 +5,7 @@
 | File | Content |
 |---|---|
 | `chargers.parquet` | 119,897 charging devices: hexagon, position, start date, power, operator |
+| `sites.parquet` | About 110,000 shops, fuel stations, hotels and other sites per map date: chain, position, hexagon |
 | `hex_panel.parquet` | Training table: 78,367 hexagons × 4 cutoff dates, features and target |
 | `hex_latest.parquet` | Features on 1 November 2026, used by the service |
 
@@ -35,6 +36,21 @@ Besides the features, the tables contain `h3` (hexagon ID), `cutoff`, `state` an
 | | `built_share_ring1` | Average built-up share of the neighbours |
 | Network access | `motorway_km`, `trunk_km` | Road length, each direction counted, as mapped in November 2022 |
 | | `cost_to_junction_min`, `cost_to_fast_charger_min`, `cost_to_city_min` | Approximate minutes to the nearest junction, fast charger, or hexagon with 10,000 residents |
+
+### Site features
+
+Used by the final model in addition to the features above, see [`chargehex/sites.py`](../chargehex/sites.py). A site is *served* if a device stands within 150 m.
+
+| Feature | Meaning |
+|---|---|
+| `supermarkets_unserved`, `fuel_stations_unserved`, `hotels_unserved`, `car_dealers_unserved`, `diy_stores_unserved` | Sites without a charger |
+| `chain_rollout` | Expected number of sites equipped in a year if every chain keeps last year's pace; served sites count half |
+| `chain_rate_max` | Fastest pace among the chains of unserved sites |
+| `chain_share_max` | Highest share of served branches among the chains of unserved sites |
+| `operator_growth_max`, `operator_growth_mean` | Devices added last year, in all of Germany, by the operators present here (log) |
+| `operator_size_max` | Devices of the largest operator present here (log) |
+
+Chains with fewer than 40 branches are treated as independent sites.
 
 ## Cleaning
 

@@ -1,9 +1,12 @@
-"""Train the final ChargeHex model and save it to model.bin.
+"""Train the final ChargeHex models: LightGBM blended with a neural network (SiteNet).
 
-Settings were chosen in notebook.ipynb on the 2024 cutoff. This script
+Settings were chosen in notebook.ipynb and deep_learning.ipynb on the 2024 cutoff. This script
   1. picks the decision threshold on the 2024 cutoff,
   2. trains on 2022-2024 and reports the score on the 2025 test cutoff,
-  3. refits on every cutoff and saves the model used for the live forecast.
+  3. refits on every cutoff and saves model.bin (used by the service) and network.pt.
+
+The service needs one forecast per hexagon and its inputs never change between trainings. So the
+network's forecast is calculated here and stored in model.bin, and the service runs without PyTorch.
 
 Usage: uv run python train.py
 """
@@ -17,13 +20,18 @@ import pickle
 from pathlib import Path
 
 import lightgbm as lgb
+import numpy as np
 import pandas as pd
 
 from chargehex import config
-from chargehex.config import FEATURES, TARGET
-from chargehex.validation import best_f1_threshold, evaluate, select_cutoffs
+from chargehex.blend import blend
+from chargehex.config import FEATURES, SITE_FEATURES, TARGET
+from chargehex.deep import SiteNetEnsemble, Snapshot, make_snapshots
+from chargehex.validation import best_f1_threshold, evaluate
 
 log = logging.getLogger("train")
+
+COLUMNS = FEATURES + SITE_FEATURES
 
 PARAMS = {
     "learning_rate": 0.03,
@@ -40,54 +48,72 @@ PARAMS = {
 }
 
 
-def fit(rows: pd.DataFrame) -> lgb.LGBMClassifier:
-    """Fit the final model on a slice of the panel."""
-    return lgb.LGBMClassifier(**PARAMS).fit(rows[FEATURES], rows[TARGET])
+def fit_trees(rows: pd.DataFrame) -> lgb.LGBMClassifier:
+    """Fit LightGBM on a slice of the panel."""
+    return lgb.LGBMClassifier(**PARAMS).fit(rows[COLUMNS], rows[TARGET])
 
 
-def score(model: lgb.LGBMClassifier, rows: pd.DataFrame) -> pd.Series:
-    """Probability of a new device within 12 months."""
-    return pd.Series(model.predict_proba(rows[FEATURES])[:, 1], index=rows.index)
+def fit_and_score(train: list[Snapshot], new: Snapshot) -> dict[str, np.ndarray]:
+    """Probabilities for one later cutoff, from both models and from their blend."""
+    trees = fit_trees(pd.concat([s.table for s in train]))
+    scores = {
+        "lightgbm": trees.predict_proba(new.table[COLUMNS])[:, 1],
+        "network": SiteNetEnsemble().fit(train).predict_proba(new),
+    }
+    return scores | {"blend": blend(scores["lightgbm"], scores["network"])}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, default=config.MODEL_PATH)
+    parser.add_argument("--network-output", type=Path, default=config.NETWORK_PATH)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 
-    panel = pd.read_parquet(config.PANEL_PATH)
-    train = select_cutoffs(panel, config.TRAIN_CUTOFFS)
-    valid = select_cutoffs(panel, [config.VALID_CUTOFF])
-    test = select_cutoffs(panel, [config.TEST_CUTOFF])
-    log.info("rows: %d train, %d validation, %d test", len(train), len(valid), len(test))
+    sites = pd.read_parquet(config.SITES_PATH)
+    chargers = pd.read_parquet(config.CHARGERS_PATH)
+    *train, valid, test = make_snapshots(pd.read_parquet(config.PANEL_PATH), sites, chargers)
+    [latest] = make_snapshots(pd.read_parquet(config.LATEST_PATH), sites, chargers)
+    if (valid.cutoff.date(), test.cutoff.date()) != (config.VALID_CUTOFF, config.TEST_CUTOFF):
+        raise ValueError("The panel's cutoffs do not match chargehex/config.py")
 
-    valid_scores = score(fit(train), valid)
-    threshold = best_f1_threshold(valid[TARGET], valid_scores)
-    metrics = {"validation_2024": evaluate(valid[TARGET], valid_scores)}
+    scores = fit_and_score(train, valid)
+    y_valid = valid.table[TARGET]
+    threshold = best_f1_threshold(y_valid, scores["blend"])
+    metrics = {f"validation_2024_{k}": evaluate(y_valid, v) for k, v in scores.items()}
 
-    test_scores = score(fit(pd.concat([train, valid])), test)
-    flagged = test_scores >= threshold
-    metrics["test_2025"] = evaluate(test[TARGET], test_scores) | {
-        "precision_at_threshold": float(test.loc[flagged, TARGET].mean()),
-        "recall_at_threshold": float(test.loc[flagged, TARGET].sum() / test[TARGET].sum()),
+    scores = fit_and_score([*train, valid], test)
+    y_test = test.table[TARGET]
+    metrics |= {f"test_2025_{k}": evaluate(y_test, v) for k, v in scores.items()}
+    flagged = scores["blend"] >= threshold
+    metrics["test_2025"] = metrics.pop("test_2025_blend") | {
+        "precision_at_threshold": float(y_test[flagged].mean()),
+        "recall_at_threshold": float(y_test[flagged].sum() / y_test.sum()),
     }
-    metrics["population_ranking_2025"] = evaluate(test[TARGET], test["population"], False)
+    metrics["population_ranking_2025"] = evaluate(y_test, test.table["population"], False)
     for name, values in metrics.items():
         log.info("%s: %s", name, {k: round(v, 4) for k, v in values.items()})
     log.info("decision threshold: %.4f", threshold)
 
+    known = [*train, valid, test]
+    network = SiteNetEnsemble().fit(known)
+    network.save(args.network_output)
     bundle = {
-        "model": fit(panel),
-        "features": FEATURES,
+        "model": fit_trees(pd.concat([s.table for s in known])),
+        "features": COLUMNS,
+        "network_probability": pd.Series(
+            network.predict_proba(latest).astype("float32"), index=latest.table["h3"]
+        ),
+        "network_cutoff": latest.cutoff,
         "threshold": threshold,
         "metrics": metrics,
-        "trained_on": [str(c) for c in config.PANEL_CUTOFFS],
+        "trained_on": [str(s.cutoff.date()) for s in known],
         "created_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
     }
     with args.output.open("wb") as file:
         pickle.dump(bundle, file)
-    log.info("saved %s (%.1f MB)", args.output, args.output.stat().st_size / 1e6)
+    for path in (args.output, args.network_output):
+        log.info("saved %s (%.1f MB)", path, path.stat().st_size / 1e6)
 
 
 if __name__ == "__main__":

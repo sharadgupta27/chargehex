@@ -10,9 +10,11 @@ RAW_DIR = ROOT / "data" / "raw"
 PROCESSED_DIR = ROOT / "data" / "processed"
 
 CHARGERS_PATH = PROCESSED_DIR / "chargers.parquet"  # trimmed charging register
+SITES_PATH = PROCESSED_DIR / "sites.parquet"  # shops, fuel stations, hotels, per snapshot
 PANEL_PATH = PROCESSED_DIR / "hex_panel.parquet"  # hexagon x cutoff date, with target
 LATEST_PATH = PROCESSED_DIR / "hex_latest.parquet"  # newest features, no target (service input)
 MODEL_PATH = ROOT / "model.bin"
+NETWORK_PATH = ROOT / "network.pt"  # weights of the neural network
 
 SEED = 42
 
@@ -93,4 +95,18 @@ FEATURE_GROUPS = {
     ],
 }
 FEATURES = [name for group in FEATURE_GROUPS.values() for name in group]
+# Summaries of the individual sites in a hexagon, see chargehex/sites.py.
+SITE_FEATURES = [
+    "supermarkets_unserved",
+    "fuel_stations_unserved",
+    "hotels_unserved",
+    "car_dealers_unserved",
+    "diy_stores_unserved",
+    "chain_rollout",
+    "chain_rate_max",
+    "chain_share_max",
+    "operator_growth_max",
+    "operator_growth_mean",
+    "operator_size_max",
+]
 TARGET = "target"

@@ -21,7 +21,7 @@ from pyproj import Transformer
 from rasterio.features import rasterize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from chargehex import config, features
+from chargehex import config, features, sites
 from chargehex.grid import NeighbourIndex, build_universe, to_cells
 from chargehex.network import HexNetwork, road_km_per_cell
 
@@ -137,10 +137,11 @@ def load_pois() -> pd.DataFrame:
             position = element.get("center", element)  # areas carry a centre, nodes do not
             for (key, value), kind in kind_of.items():
                 if element["tags"].get(key) == value and "lat" in position:
-                    rows.append((kind, position["lat"], position["lon"]))
-        frame = pd.DataFrame(rows, columns=["kind", "lat", "lon"])
+                    brand = sites.brand_of(element["tags"])
+                    rows.append((kind, brand, position["lat"], position["lon"]))
+        frame = pd.DataFrame(rows, columns=["kind", "brand", "lat", "lon"])
         frame["h3"] = to_cells(frame["lat"], frame["lon"])
-        frames.append(frame.assign(snapshot=pd.Timestamp(cutoff))[["h3", "kind", "snapshot"]])
+        frames.append(frame.assign(snapshot=pd.Timestamp(cutoff)))
         log.info("points of interest on %s: %d", cutoff, len(frame))
     return pd.concat(frames, ignore_index=True)
 
@@ -198,6 +199,10 @@ def main() -> None:
     chargers.to_parquet(config.CHARGERS_PATH, index=False, compression="zstd")
 
     pois = load_pois()
+    pois = pois[pois["h3"].isin(neighbours.position)].reset_index(drop=True)
+    pois.astype({"kind": "category", "brand": "category"}).to_parquet(
+        config.SITES_PATH, index=False, compression="zstd"
+    )
     census = census_features(cells)
     pop = features.population(census.pop("residents"), neighbours)
     land = land_cover_features(cells, neighbours)
@@ -209,8 +214,9 @@ def main() -> None:
         history = features.charging_history(chargers, cutoff, neighbours)
         poi = features.points_of_interest(pois, cutoff, neighbours)
         access = features.network_access(hex_network, history, poi, pop)
-        table = pd.concat([history, pop, census, poi, land, access], axis=1)
-        table = table[config.FEATURES].astype("float32")
+        site = sites.site_features(pois, chargers, cutoff, cells)
+        table = pd.concat([history, pop, census, poi, land, access, site], axis=1)
+        table = table[config.FEATURES + config.SITE_FEATURES].astype("float32")
         table.insert(0, "state", states)
         table.insert(0, "cutoff", pd.Timestamp(cutoff))
         return table
@@ -227,7 +233,7 @@ def main() -> None:
     snapshot(config.LATEST_CUTOFF).rename_axis("h3").reset_index().to_parquet(
         config.LATEST_PATH, index=False, compression="zstd"
     )
-    for path in (config.CHARGERS_PATH, config.PANEL_PATH, config.LATEST_PATH):
+    for path in (config.CHARGERS_PATH, config.SITES_PATH, config.PANEL_PATH, config.LATEST_PATH):
         log.info("wrote %s (%.1f MB)", path.name, path.stat().st_size / 1e6)
 
 
