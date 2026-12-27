@@ -23,7 +23,7 @@ from sklearn.preprocessing import QuantileTransformer, StandardScaler
 from torch import nn
 
 from chargehex import sites as site_module
-from chargehex.config import FEATURES, HORIZON_MONTHS, POI_TAGS, SEED, TARGET
+from chargehex.config import HORIZON_MONTHS, NETWORK_FEATURES, SEED, TARGET
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 QUARTERS = HORIZON_MONTHS // 3
@@ -36,7 +36,7 @@ class Snapshot:
     """Hexagons at one cutoff date, with their sites and existing devices."""
 
     cutoff: pd.Timestamp
-    table: pd.DataFrame  # h3 and FEATURES, plus the target where it is known
+    table: pd.DataFrame  # h3 and the features, plus the target where it is known
     sites: pd.DataFrame
     devices: pd.DataFrame
     outcomes: pd.DataFrame | None  # new devices per quarter
@@ -87,8 +87,9 @@ def make_snapshots(
 class Encoder:
     """Turns snapshots into tensors. Every statistic is learned from the training snapshots."""
 
-    def __init__(self, train: Sequence[Snapshot]):
-        values = np.concatenate([s.table[FEATURES].to_numpy("float32") for s in train])
+    def __init__(self, train: Sequence[Snapshot], features: Sequence[str] = NETWORK_FEATURES):
+        self.features = list(features)
+        values = np.concatenate([s.table[self.features].to_numpy("float32") for s in train])
         self.missing = np.isnan(values).any(axis=0)
         self.scaler = StandardScaler().fit(np.log1p(values))
         self.quantiles = QuantileTransformer(
@@ -99,18 +100,18 @@ class Encoder:
         self.device_scaler = StandardScaler().fit(
             pd.concat([s.devices for s in train])[site_module.DEVICE_COLUMNS]
         )
-        # Number 0 is reserved for chains that did not exist in the training data.
+        # Number 0 is reserved for chains and kinds that did not exist in the training data.
         self.chains = {name: i + 1 for i, name in enumerate(sorted(site_rows["chain"].unique()))}
-        self.kinds = {name: i for i, name in enumerate(POI_TAGS)}
+        self.kinds = {name: i + 1 for i, name in enumerate(sorted(site_rows["kind"].unique()))}
 
     @property
     def width(self) -> int:
         """Number of inputs per hexagon."""
-        return 2 * len(FEATURES) + int(self.missing.sum())
+        return 2 * len(self.features) + int(self.missing.sum())
 
     def encode(self, snapshot: Snapshot) -> dict[str, torch.Tensor]:
         """Tensors for one snapshot. Outcomes are not included."""
-        values = snapshot.table[FEATURES].to_numpy("float32")
+        values = snapshot.table[self.features].to_numpy("float32")
         # Two views of each number: its size on a log scale, and its rank among all hexagons.
         size = np.clip(self.scaler.transform(np.log1p(values)), -6, 6)
         rank = np.clip(self.quantiles.transform(values), -3, 3)
@@ -127,7 +128,7 @@ class Encoder:
         return {
             "hexagons": floats(np.concatenate([size, rank, flags], axis=1)),
             "site_hexagon": integers(position.loc[sites["h3"]]),
-            "site_kind": integers(sites["kind"].map(self.kinds)),
+            "site_kind": integers(sites["kind"].map(self.kinds).fillna(0)),
             "site_chain": integers(sites["chain"].map(self.chains).fillna(0)),
             "sites": floats(self.site_scaler.transform(sites[site_module.SITE_COLUMNS])),
             "device_hexagon": integers(position.loc[devices["h3"]]),
@@ -184,6 +185,7 @@ class SiteNet(nn.Module):
         self,
         inputs: int,
         chains: int,
+        kinds: int,
         width: int = 64,
         dropout: float = 0.4,
         use_sites: bool = True,
@@ -199,7 +201,7 @@ class SiteNet(nn.Module):
         )
         nn.init.constant_(self.head[-1].bias, -3.0)  # most hexagons are negative
         if use_sites:
-            self.kind = nn.Embedding(len(POI_TAGS), 8)
+            self.kind = nn.Embedding(kinds, 8)
             self.chain = nn.Embedding(chains, 12)
             self.site = nn.Sequential(
                 nn.Linear(len(site_module.SITE_COLUMNS) + 20, 64), nn.GELU(), nn.Linear(64, 64)
@@ -247,19 +249,26 @@ def loss_function(main, extra, target, quarters) -> torch.Tensor:
 class SiteNetEnsemble:
     """Several networks that differ only in their random seed, averaged in log-odds."""
 
-    def __init__(self, members: int = 5, steps: int = 250, learning_rate: float = 3e-3, **network):
+    def __init__(
+        self,
+        members: int = 5,
+        steps: int = 250,
+        learning_rate: float = 3e-3,
+        features: Sequence[str] = NETWORK_FEATURES,
+        **network,
+    ):
         self.members, self.steps, self.learning_rate = members, steps, learning_rate
-        self.network = network
+        self.features, self.network = features, network
         self.encoder: Encoder | None = None
         self.networks: list[nn.Module] = []
 
     def _build(self) -> SiteNet:
-        chains = len(self.encoder.chains) + 1
-        return SiteNet(self.encoder.width, chains, **self.network).to(DEVICE)
+        chains, kinds = len(self.encoder.chains) + 1, len(self.encoder.kinds) + 1
+        return SiteNet(self.encoder.width, chains, kinds, **self.network).to(DEVICE)
 
     def fit(self, train: Sequence[Snapshot]) -> SiteNetEnsemble:
         """Train every member. One step uses a random quarter of the hexagons at one cutoff."""
-        self.encoder = Encoder(train)
+        self.encoder = Encoder(train, self.features)
         rng = np.random.default_rng(SEED)
         parts = [
             snapshot.subset(assigned == part)

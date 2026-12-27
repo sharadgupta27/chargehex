@@ -5,7 +5,8 @@
 | File | Content |
 |---|---|
 | `chargers.parquet` | 119,897 charging devices: hexagon, position, start date, power, operator |
-| `sites.parquet` | About 110,000 shops, fuel stations, hotels and other sites per map date: chain, position, hexagon |
+| `sites.parquet` | About 110,000 supermarkets, fuel stations, hotels, car dealers, DIY stores and motorway points per map date: chain, position, hexagon |
+| `shops.parquet` | All other shops, 385,000 to 433,000 per map date: kind, chain, position, hexagon |
 | `hex_panel.parquet` | Training table: 78,367 hexagons × 4 cutoff dates, features and target |
 | `hex_latest.parquet` | Features on 1 November 2026, used by the service |
 
@@ -51,6 +52,20 @@ Used by the final model in addition to the features above, see [`chargehex/sites
 | `operator_size_max` | Devices of the largest operator present here (log) |
 
 Chains with fewer than 40 branches are treated as independent sites.
+
+### Shop features
+
+Every other object with a `shop` tag in OpenStreetMap, such as drugstores, bakeries and hairdressers. The final LightGBM model uses all 146 features, the neural network the first eight.
+
+| Feature | Meaning |
+|---|---|
+| `shops`, `shops_ring1`, `shops_ring3` | Number of these shops here and in the neighbourhood |
+| `shop_kinds` | Number of different kinds |
+| `shops_unserved` | Shops without a charger within 150 m |
+| `shop_rollout`, `shop_rate_max`, `shop_share_max` | Like `chain_rollout`, `chain_rate_max` and `chain_share_max` above |
+| `shop_<kind>`, `shop_<kind>_unserved` | Shops of one kind, all and without a charger |
+
+The kinds are OpenStreetMap's own words, listed in `SHOP_KINDS` in [`chargehex/config.py`](../chargehex/config.py). There are 68 kinds with at least 1,000 shops on the first map date, and `other_shops` counts the more than 1,000 rarer ones together. `drugstores` is called `chemist` in OpenStreetMap. `vacant` marks empty premises and `yes` shops without a stated kind.
 
 ## Cleaning
 

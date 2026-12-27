@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from chargehex.blend import blend
-from chargehex.config import HORIZON_MONTHS
+from chargehex.config import HORIZON_MONTHS, SHOP_KINDS
 from chargehex.grid import to_cell
 
 MAP_RESOLUTIONS = (4, 5, 6, 7)
@@ -67,7 +67,27 @@ LABELS = {
     "operator_growth_max": "Growth of the fastest growing charging company here (log)",
     "operator_growth_mean": "Average growth of the charging companies here (log)",
     "operator_size_max": "Size of the largest charging company here (log)",
+    "shops": "Other shops here",
+    "shop_kinds": "Different kinds of shops here",
+    "shops_ring1": "Other shops in adjacent hexagons",
+    "shops_ring3": "Other shops in the wider area",
+    "shops_unserved": "Other shops here without a charger",
+    "shop_rollout": "Other shops expected to be equipped at their chains' pace",
+    "shop_rate_max": "Fastest chain rollout among other shops without a charger",
+    "shop_share_max": "Highest equipped share of a shop chain with a branch still to go",
 }
+# OpenStreetMap's words for the kinds of shops, where they need an explanation.
+_KIND_NAMES = {
+    "drugstores": "drugstores",
+    "other_shops": "rare kinds",
+    "trade": "builders' merchants",
+    "vacant": "vacant premises",
+    "yes": "unspecified kind",
+}
+for _kind in SHOP_KINDS:
+    _name = _KIND_NAMES.get(_kind, _kind.replace("_", " "))
+    LABELS[f"shop_{_kind}"] = f"Shops here: {_name}"
+    LABELS[f"shop_{_kind}_unserved"] = f"Shops here without a charger: {_name}"
 
 
 class OutsideGridError(LookupError):

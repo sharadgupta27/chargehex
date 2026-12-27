@@ -25,13 +25,11 @@ import pandas as pd
 
 from chargehex import config
 from chargehex.blend import blend
-from chargehex.config import FEATURES, SITE_FEATURES, TARGET
+from chargehex.config import ALL_FEATURES, TARGET
 from chargehex.deep import SiteNetEnsemble, Snapshot, make_snapshots
 from chargehex.validation import best_f1_threshold, evaluate
 
 log = logging.getLogger("train")
-
-COLUMNS = FEATURES + SITE_FEATURES
 
 PARAMS = {
     "learning_rate": 0.03,
@@ -50,14 +48,14 @@ PARAMS = {
 
 def fit_trees(rows: pd.DataFrame) -> lgb.LGBMClassifier:
     """Fit LightGBM on a slice of the panel."""
-    return lgb.LGBMClassifier(**PARAMS).fit(rows[COLUMNS], rows[TARGET])
+    return lgb.LGBMClassifier(**PARAMS).fit(rows[ALL_FEATURES], rows[TARGET])
 
 
 def fit_and_score(train: list[Snapshot], new: Snapshot) -> dict[str, np.ndarray]:
     """Probabilities for one later cutoff, from both models and from their blend."""
     trees = fit_trees(pd.concat([s.table for s in train]))
     scores = {
-        "lightgbm": trees.predict_proba(new.table[COLUMNS])[:, 1],
+        "lightgbm": trees.predict_proba(new.table[ALL_FEATURES])[:, 1],
         "network": SiteNetEnsemble().fit(train).predict_proba(new),
     }
     return scores | {"blend": blend(scores["lightgbm"], scores["network"])}
@@ -100,7 +98,7 @@ def main() -> None:
     network.save(args.network_output)
     bundle = {
         "model": fit_trees(pd.concat([s.table for s in known])),
-        "features": COLUMNS,
+        "features": ALL_FEATURES,
         "network_probability": pd.Series(
             network.predict_proba(latest).astype("float32"), index=latest.table["h3"]
         ),

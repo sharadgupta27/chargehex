@@ -1,4 +1,4 @@
-"""Download every raw input into data/raw/ (about 300 MB). Existing files are kept.
+"""Download every raw input into data/raw/ (about 800 MB, 2 hours or more). Existing files are kept.
 
 Usage: uv run python scripts/download_data.py
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import time
 from pathlib import Path
@@ -14,14 +15,19 @@ from pathlib import Path
 import numpy as np
 import rasterio
 import requests
+import shapely
 from rasterio.errors import RasterioIOError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from chargehex import config
+from chargehex.borders import read_layer
 
 log = logging.getLogger("download")
 SESSION = requests.Session()
 SESSION.headers["User-Agent"] = "chargehex-data-preparation/0.1"  # Overpass rejects empty agents
+SHOP_COLUMNS = "::type,::id,::lat,::lon,shop,brand,operator,name"
+SHOP_HEADER = SHOP_COLUMNS.replace("::", "@").replace(",", "\t")
+PAUSE_SECONDS = 8  # between requests for shops: Overpass is free and shared
 WORLDCOVER_FACTOR = 8  # read the 80 m overview instead of the 10 m original
 
 
@@ -62,6 +68,76 @@ def overpass(query: str, target: Path, attempts: int = 6) -> None:
         time.sleep(10)  # be polite to a free, shared service
         return
     raise RuntimeError(f"Overpass query for {target.name} failed {attempts} times")
+
+
+def shops_in_tile(cutoff, tile: tuple[float, float, float, float], depth: int = 0) -> list[str]:
+    """Rows for every shop in a tile (south, west, north, east) on the map at a date.
+
+    The server cuts off answers after a minute, so a tile that fails is split into four.
+    """
+    box = ",".join(str(edge) for edge in tile)
+    query = (
+        f'[out:csv({SHOP_COLUMNS};true;"\\t")][timeout:55][date:"{cutoff}T00:00:00Z"];'
+        f"nwr[shop]({box});out center;"
+    )
+    for attempt in range(1, 4):
+        try:
+            response = SESSION.post(config.OVERPASS_URL, data={"data": query}, timeout=90)
+            response.raise_for_status()
+            text = response.content.decode("utf-8").strip("\n")
+            # Some names span several lines: only a line starting with an object is a new row.
+            header, *lines = re.split(r"\n(?=(?:node|way|relation)\t\d+\t)", text)
+            lines = [line.replace("\n", " ") for line in lines]
+            rows = [line for line in lines if line.count("\t") == SHOP_HEADER.count("\t")]
+            # Error pages also answer with status 200. A few names contain a stray tab.
+            if header != SHOP_HEADER or len(lines) - len(rows) > 5 + 0.001 * len(lines):
+                raise ValueError(f"unexpected answer: {' '.join(lines)[-150:]!r}")
+            time.sleep(PAUSE_SECONDS)
+            return rows
+        except (requests.RequestException, ValueError) as error:
+            log.warning("attempt %d, tile %s on %s: %s", attempt, box, cutoff, str(error)[:150])
+            if "prematurely" in str(error) and depth < 3:
+                break
+            time.sleep(300 * attempt)  # the server asks heavy users to slow down
+    else:
+        raise RuntimeError(f"Shops in tile {box} on {cutoff} could not be downloaded")
+    south, west, north, east = tile
+    lat, lon = (south + north) / 2, (west + east) / 2
+    quarters = [
+        (south, west, lat, lon),
+        (south, lon, lat, east),
+        (lat, west, north, lon),
+        (lat, lon, north, east),
+    ]
+    return [row for quarter in quarters for row in shops_in_tile(cutoff, quarter, depth + 1)]
+
+
+def download_shops(cutoff, target: Path) -> None:
+    """Save every shop in and around Germany on the map at a date."""
+    if target.exists():
+        log.info("exists   %s", target.name)
+        return
+    germany = read_layer("vg250_sta").union_all()
+    west, south, east, north = (int(edge) for edge in germany.bounds)
+    parts = config.RAW_DIR / "shop_tiles"  # so that a restart repeats nothing
+    parts.mkdir(exist_ok=True)
+    rows: set[str] = set()  # a shop on the edge of two tiles is reported twice
+    for lat in range(south, north + 1):
+        for lon in range(west, east + 1):
+            if not germany.intersects(shapely.box(lon, lat, lon + 1, lat + 1)):
+                continue
+            part = parts / f"{cutoff}_{lat}_{lon}.tsv"
+            if not part.exists():
+                found = shops_in_tile(cutoff, (lat, lon, lat + 1, lon + 1))
+                part.write_text("\n".join(found), encoding="utf-8", newline="\n")
+            rows.update(part.read_text(encoding="utf-8").split("\n"))
+    rows.discard("")
+    target.write_text(
+        "\n".join([SHOP_HEADER, *sorted(rows)]) + "\n", encoding="utf-8", newline="\n"
+    )
+    for part in parts.glob(f"{cutoff}_*.tsv"):
+        part.unlink()
+    log.info("saved    %s (%d shops)", target.name, len(rows))
 
 
 def osm_queries() -> dict[str, str]:
@@ -118,6 +194,8 @@ def main() -> None:
         download_worldcover(tile)
     for name, query in osm_queries().items():
         overpass(query, config.RAW_DIR / name)
+    for cutoff in [*config.PANEL_CUTOFFS, config.LATEST_CUTOFF]:
+        download_shops(cutoff, config.RAW_DIR / f"osm_shops_{cutoff}.tsv")
 
 
 if __name__ == "__main__":

@@ -15,8 +15,9 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
-from chargehex.config import SITE_FEATURES
+from chargehex.config import SHOP_FEATURES, SHOP_KINDS, SITE_FEATURES
 from chargehex.features import before
+from chargehex.grid import NeighbourIndex
 
 SERVED_KM = 0.15  # a device this close is taken to belong to the site
 NEARBY_KM = 0.5
@@ -28,6 +29,7 @@ _CHAIN = re.compile(
     r"|combi|aral|shell|esso|total|avia|jet|agip|hem|star|bft|raiffeisen|obi|hagebau|toom|bauhaus"
     r"|hellweg|hornbach|volkswagen|mercedes|bmw|ibis|mercure)"
 )
+_DRUGSTORE = re.compile(r"(dm\b|rossmann|muller|budni)")
 
 SITE_COLUMNS = [
     "log_km_device",
@@ -43,12 +45,24 @@ SITE_COLUMNS = [
 DEVICE_COLUMNS = ["fast", "power", "points", "age", "new", "operator_size", "operator_growth"]
 
 
-def brand_of(tags: dict) -> str:
-    """Chain name in a uniform spelling, or an empty string if nothing is known."""
+def plain_name(tags: dict) -> str:
+    """Brand, operator or name in lower case, without accents and punctuation."""
     name = tags.get("brand") or tags.get("operator") or tags.get("name") or ""
     plain = unicodedata.normalize("NFKD", name.lower()).encode("ascii", "ignore").decode()
-    plain = re.sub(r"[^a-z0-9]+", " ", plain).strip()
+    return re.sub(r"[^a-z0-9]+", " ", plain).strip()
+
+
+def brand_of(tags: dict) -> str:
+    """Chain name in a uniform spelling, or an empty string if nothing is known."""
+    plain = plain_name(tags)
     match = _CHAIN.search(plain)
+    return match.group(1) if match else plain
+
+
+def shop_brand_of(kind: str, tags: dict) -> str:
+    """The same for the shops in SHOP_KINDS, which other chains run."""
+    plain = plain_name(tags)
+    match = _DRUGSTORE.match(plain) if kind == "drugstores" else None
     return match.group(1) if match else plain
 
 
@@ -131,6 +145,15 @@ def device_context(chargers: pd.DataFrame, cutoff: dt.date) -> pd.DataFrame:
     )
 
 
+def _rollout(context: pd.DataFrame) -> pd.Series:
+    """Expected number of sites equipped next year if every chain keeps its pace.
+
+    Sites that already have a charger can still get another, so they count half.
+    """
+    expected = context["chain_rate"].clip(0, 1) * np.where(context["served"] == 1, 0.5, 1.0)
+    return expected.groupby(context["h3"]).sum()
+
+
 def site_features(
     sites: pd.DataFrame, chargers: pd.DataFrame, cutoff: dt.date, cells: list[str]
 ) -> pd.DataFrame:
@@ -142,10 +165,7 @@ def site_features(
     for kind in ("supermarkets", "fuel_stations", "hotels", "car_dealers", "diy_stores"):
         if kind in counts:
             out[f"{kind}_unserved"] = counts[kind]
-    # Expected number of sites equipped next year if every chain keeps its pace. Sites that already
-    # have a charger can still get another, so they count half.
-    expected = context["chain_rate"].clip(0, 1) * np.where(context["served"] == 1, 0.5, 1.0)
-    out["chain_rollout"] = expected.groupby(context["h3"]).sum()
+    out["chain_rollout"] = _rollout(context)
     out["chain_rate_max"] = unserved.groupby("h3")["chain_rate"].max()
     out["chain_share_max"] = unserved.groupby("h3")["chain_share"].max()
     devices = device_context(chargers, cutoff).groupby("h3")
@@ -153,3 +173,29 @@ def site_features(
     out["operator_growth_mean"] = devices["operator_growth"].mean()
     out["operator_size_max"] = devices["operator_size"].max()
     return out.reindex(columns=SITE_FEATURES).fillna(0.0)
+
+
+def shop_features(
+    shops: pd.DataFrame, chargers: pd.DataFrame, cutoff: dt.date, neighbours: NeighbourIndex
+) -> pd.DataFrame:
+    """The same for the shops in SHOP_KINDS, with separate counts for every kind."""
+    context = site_context(shops, chargers, cutoff)
+    unserved = context[context["served"] == 0]
+
+    def per_kind(rows: pd.DataFrame) -> pd.DataFrame:
+        counts = rows.groupby(["h3", "kind"]).size().unstack(fill_value=0)
+        return counts.reindex(index=neighbours.cells, columns=SHOP_KINDS, fill_value=0)
+
+    counts, open_counts = per_kind(context), per_kind(unserved)
+    totals = pd.DataFrame(index=neighbours.cells)
+    totals["shops"] = counts.sum(axis=1)
+    totals["shop_kinds"] = (counts > 0).sum(axis=1)
+    totals["shops_ring1"] = neighbours.ring_sum(totals["shops"], 1)
+    totals["shops_ring3"] = neighbours.ring_sum(totals["shops"], 3)
+    totals["shops_unserved"] = open_counts.sum(axis=1)
+    totals["shop_rollout"] = _rollout(context)
+    totals["shop_rate_max"] = unserved.groupby("h3")["chain_rate"].max()
+    totals["shop_share_max"] = unserved.groupby("h3")["chain_share"].max()
+    open_counts = open_counts.add_suffix("_unserved")
+    parts = [totals, counts.add_prefix("shop_"), open_counts.add_prefix("shop_")]
+    return pd.concat(parts, axis=1)[SHOP_FEATURES].fillna(0.0)

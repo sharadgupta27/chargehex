@@ -10,7 +10,8 @@ RAW_DIR = ROOT / "data" / "raw"
 PROCESSED_DIR = ROOT / "data" / "processed"
 
 CHARGERS_PATH = PROCESSED_DIR / "chargers.parquet"  # trimmed charging register
-SITES_PATH = PROCESSED_DIR / "sites.parquet"  # shops, fuel stations, hotels, per snapshot
+SITES_PATH = PROCESSED_DIR / "sites.parquet"  # supermarkets, fuel stations, hotels, per snapshot
+SHOPS_PATH = PROCESSED_DIR / "shops.parquet"  # every other kind of shop, per snapshot
 PANEL_PATH = PROCESSED_DIR / "hex_panel.parquet"  # hexagon x cutoff date, with target
 LATEST_PATH = PROCESSED_DIR / "hex_latest.parquet"  # newest features, no target (service input)
 MODEL_PATH = ROOT / "model.bin"
@@ -66,6 +67,18 @@ POI_TAGS = {
     "car_dealers": ("shop", "car"),
     "diy_stores": ("shop", "doityourself"),
 }
+# Every other value of OpenStreetMap's "shop" tag with at least 1,000 entries in the grid on the
+# first map date. The rarer ones, over 1,000 values, are counted together as "other_shops".
+SHOP_KINDS = """
+    alcohol antiques art bakery beauty bed beverages bicycle books butcher car_parts
+    car_repair clothes coffee computer confectionery convenience copyshop cosmetics deli
+    department_store drugstores dry_cleaning electronics fabric farm florist
+    funeral_directors furniture garden_centre gift greengrocer hairdresser hardware
+    hearing_aids houseware interior_decoration jewelry kiosk kitchen laundry mall massage
+    medical_supply mobile_phone motorcycle newsagent optician pet photo seafood second_hand
+    shoes sports stationery tailor tattoo ticket tobacco toys trade travel_agency tyres
+    vacant variety_store wholesale wine yes other_shops
+""".split()  # noqa: SIM905
 
 # --- Features ---------------------------------------------------------------
 FEATURE_GROUPS = {
@@ -109,4 +122,22 @@ SITE_FEATURES = [
     "operator_growth_mean",
     "operator_size_max",
 ]
+# All other shops, see chargehex/sites.py: totals first, then two counts per kind.
+SHOP_TOTALS = [
+    "shops",
+    "shop_kinds",
+    "shops_ring1",
+    "shops_ring3",
+    "shops_unserved",
+    "shop_rollout",
+    "shop_rate_max",
+    "shop_share_max",
+]
+SHOP_FEATURES = [
+    *SHOP_TOTALS,
+    *(f"shop_{kind}" for kind in SHOP_KINDS),
+    *(f"shop_{kind}_unserved" for kind in SHOP_KINDS),
+]
+ALL_FEATURES = FEATURES + SITE_FEATURES + SHOP_FEATURES  # inputs of the final LightGBM model
+NETWORK_FEATURES = FEATURES + SHOP_TOTALS  # the network also reads the sites one by one
 TARGET = "target"

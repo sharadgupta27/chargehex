@@ -5,6 +5,7 @@ Usage: uv run python scripts/build_features.py
 
 from __future__ import annotations
 
+import csv
 import json
 import logging
 import sys
@@ -22,6 +23,7 @@ from rasterio.features import rasterize
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from chargehex import config, features, sites
+from chargehex.borders import read_layer
 from chargehex.grid import NeighbourIndex, build_universe, to_cells
 from chargehex.network import HexNetwork, road_km_per_cell
 
@@ -39,15 +41,6 @@ REGISTER_COLUMNS = {
 }
 CENSUS_SUBCELLS = 4  # split each 1 km cell into 4 x 4 points to share it between hexagons
 WORLDCOVER_CLASSES = {"tree_share": 10, "crop_share": 40, "built_share": 50}
-
-
-def read_layer(name: str) -> gpd.GeoDataFrame:
-    """Read one BKG layer in WGS84, land areas only (GF = 4 excludes territorial waters)."""
-    archive = config.RAW_DIR / "vg250.gpkg.zip"
-    with zipfile.ZipFile(archive) as files:
-        member = next(n for n in files.namelist() if n.endswith(".gpkg"))
-    layer = gpd.read_file(f"/vsizip/{archive.as_posix()}/{member}", layer=name)
-    return layer[layer["GF"] == 4].to_crs(4326)
 
 
 def load_chargers() -> pd.DataFrame:
@@ -146,6 +139,39 @@ def load_pois() -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True)
 
 
+def load_shops(cells: set[str]) -> pd.DataFrame:
+    """Every shop that load_pois does not cover: one row per shop and snapshot."""
+    covered = {value for key, value in config.POI_TAGS.values() if key == "shop"}
+    frames = []
+    for cutoff in [*config.PANEL_CUTOFFS, config.LATEST_CUTOFF]:
+        raw = pd.read_csv(
+            config.RAW_DIR / f"osm_shops_{cutoff}.tsv",
+            sep="\t",
+            quoting=csv.QUOTE_NONE,
+            keep_default_na=False,
+            dtype={"@lat": float, "@lon": float},
+        )
+        raw = raw[~raw["shop"].isin(covered)]
+        kind = raw["shop"].replace("chemist", "drugstores")  # OpenStreetMap's word for them
+        tags = raw[["brand", "operator", "name"]].to_dict("records")
+        frame = pd.DataFrame(
+            {
+                "h3": to_cells(raw["@lat"], raw["@lon"]),
+                "kind": kind.where(kind.isin(config.SHOP_KINDS), "other_shops"),
+                "brand": [sites.shop_brand_of(k, t) for k, t in zip(kind, tags, strict=True)],
+                "lat": raw["@lat"].round(5),
+                "lon": raw["@lon"].round(5),
+                "snapshot": pd.Timestamp(cutoff),
+            }
+        )
+        frame = frame[frame["h3"].isin(cells)].reset_index(drop=True)
+        # Names of independent shops are not needed, and dropping them keeps the file small.
+        frame["brand"] = sites.chain_ids(frame).str.split("|").str[1]
+        frames.append(frame)
+        log.info("other shops on %s: %d", cutoff, len(frame))
+    return pd.concat(frames, ignore_index=True)
+
+
 def land_cover_features(cells: list[str], neighbours: NeighbourIndex) -> pd.DataFrame:
     """Share of built-up, tree and crop pixels per hexagon, from ESA WorldCover 2021."""
     polygons = np.array(
@@ -203,6 +229,10 @@ def main() -> None:
     pois.astype({"kind": "category", "brand": "category"}).to_parquet(
         config.SITES_PATH, index=False, compression="zstd"
     )
+    shops = load_shops(set(cells))
+    shops.sort_values(["h3", "kind", "brand", "lat", "lon", "snapshot"]).astype(
+        {"h3": "category", "kind": "category", "brand": "category"}
+    ).to_parquet(config.SHOPS_PATH, index=False, compression="zstd")
     census = census_features(cells)
     pop = features.population(census.pop("residents"), neighbours)
     land = land_cover_features(cells, neighbours)
@@ -215,8 +245,9 @@ def main() -> None:
         poi = features.points_of_interest(pois, cutoff, neighbours)
         access = features.network_access(hex_network, history, poi, pop)
         site = sites.site_features(pois, chargers, cutoff, cells)
-        table = pd.concat([history, pop, census, poi, land, access, site], axis=1)
-        table = table[config.FEATURES + config.SITE_FEATURES].astype("float32")
+        shop = sites.shop_features(shops, chargers, cutoff, neighbours)
+        table = pd.concat([history, pop, census, poi, land, access, site, shop], axis=1)
+        table = table[config.ALL_FEATURES].astype("float32")
         table.insert(0, "state", states)
         table.insert(0, "cutoff", pd.Timestamp(cutoff))
         return table
@@ -233,7 +264,7 @@ def main() -> None:
     snapshot(config.LATEST_CUTOFF).rename_axis("h3").reset_index().to_parquet(
         config.LATEST_PATH, index=False, compression="zstd"
     )
-    for path in (config.CHARGERS_PATH, config.SITES_PATH, config.PANEL_PATH, config.LATEST_PATH):
+    for path in sorted(config.PROCESSED_DIR.glob("*.parquet")):
         log.info("wrote %s (%.1f MB)", path.name, path.stat().st_size / 1e6)
 
 

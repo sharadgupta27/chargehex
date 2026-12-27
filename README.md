@@ -2,9 +2,11 @@
 
 ChargeHex estimates, for any location in Germany, the probability that **at least one new public EV charging device starts operating nearby within the next 12 months**. It combines the official charging register with census data, OpenStreetMap and satellite land cover on a grid of hexagons, and serves the forecast as a web map and an API.
 
-![Forecast map of Hamburg](images/map_hamburg.png)
+[![Demo: forecasts for Hamburg, a rural area and all of Germany](images/demo.gif)](images/demo.mp4)
 
-**Result:** on the 2025 test year, it reaches a PR-AUC of **0.565**, compared with 0.508 for simply ranking places by population. Of its 1,000 highest ranked hexagons, 84% did get a new charging device.
+*Click the animation for the [demo video](images/demo.mp4) (37 seconds, no sound).*
+
+**Result:** on the 2025 test year, it reaches a PR-AUC of **0.566**, compared with 0.508 for simply ranking places by population. Of its 1,000 highest ranked hexagons, 835 did get a new charging device.
 
 **Contents:** [Problem](#1-problem) · [Data](#2-data) · [EDA](#3-exploratory-data-analysis) · [Models](#4-models) · [Run it](#5-run-it) · [API](#6-the-service) · [Docker](#7-docker) · [Kubernetes and cloud](#8-deployment) · [Limits](#9-limitations) · [Project files](#10-project-files)
 
@@ -36,11 +38,11 @@ All sources are free and need no account.
 |---|---|
 | [Charging register](https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/start.html), Bundesnetzagentur, 8 December 2026 | Target and charging history |
 | [Census 2022](https://www.zensus2022.de/DE/Ergebnisse-des-Zensus/gitterzellen.html), 1 km grids | Residents, rent, home ownership, apartment buildings, age |
-| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date | Supermarkets, fuel stations, hotels, car dealers with their chain and position; motorways |
+| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date | About 490,000 shops of every kind, fuel stations and hotels, with their chain and position; motorways |
 | [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), satellite land cover | Built-up, tree and crop shares |
 | [BKG VG250](https://gdz.bkg.bund.de/index.php/default/verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html) | National border, federal states |
 
-**The prepared tables are committed** in [`data/processed/`](data/processed), so nothing has to be downloaded. All 36 features and the 11 site features are described in [`data/README.md`](data/README.md).
+**The prepared tables are committed** in [`data/processed/`](data/processed), so nothing has to be downloaded. All features are described in [`data/README.md`](data/README.md).
 
 ### Splitting by time
 
@@ -116,25 +118,30 @@ The groups overlap, because most of them partly measure how urban a place is. Tr
 
 ![Forecast compared with what happened](images/forecast_vs_actual.png)
 
-### Step 2: site data and deep learning
+### Step 2: every shop, its chain, and deep learning
 
 A count of supermarkets hides which chain they belong to and whether they already have a charger. Yet chains equip their branches one after the other, at very different speeds:
 
 ![Rollout by chain](images/chain_rollout.png)
 
-[`deep_learning.ipynb`](deep_learning.ipynb) uses this in two ways: as 11 extra features for the classic models, and in **SiteNet**, a neural network that scores every shop, fuel station and hotel separately. It then combines them as "at least one site gets a charger": `1 − ∏(1 − pᵢ)`.
+[`deep_learning.ipynb`](deep_learning.ipynb) adds this in three ways:
+
+- **Site features (11):** how many supermarkets, fuel stations, hotels, car dealers and DIY stores have no charger yet, and how fast their chains are building.
+- **Shop features (146):** the same for all other shops. 68 kinds, from drugstores to hairdressers, are counted separately and the rarer ones together.
+- **SiteNet:** a neural network that scores every supermarket, fuel station, hotel, car dealer and DIY store on its own. It then combines them as "at least one site gets a charger": `1 − ∏(1 − pᵢ)`.
 
 | Model | Validation PR-AUC (2024) | Spatial CV PR-AUC | Test PR-AUC (2025) |
 |---|:-:|:-:|:-:|
 | LightGBM, 36 features | 0.584 | 0.580 | 0.562 |
 | LightGBM + site features | 0.587 | 0.581 | 0.566 |
-| SiteNet (neural network) | 0.585 | 0.585 | 0.559 |
-| **Blend of the last two (chosen)** | **0.589** | **0.586** | **0.565** |
+| LightGBM + site and shop features | 0.587 | 0.582 | **0.568** |
+| SiteNet (neural network) | 0.586 | 0.586 | 0.560 |
+| **Blend of the last two (chosen)** | **0.590** | **0.588** | 0.566 |
 
 ![Test scores of all models](images/deep_comparison.png)
 
-- **Better data helped.** The site features improve every classic model on the test year. For LightGBM the gain is 0.004 (95% interval 0.002 to 0.006).
-- **The neural network did not improve the test score.** The blend was best on validation and in unseen regions, so it was chosen before the test. On the test year it is level with LightGBM + site features (difference −0.001, interval −0.003 to 0.001).
+- **Better data helped.** The site features improve every classic model on the test year. For LightGBM the gain is 0.004 (95% interval 0.002 to 0.006). All other shops add another 0.002 (0.0001 to 0.004).
+- **Deep learning did not improve the test score.** The blend was best on validation and in unseen regions, so it was chosen before the test. On the test year it is level with LightGBM on the same data (difference −0.001, interval −0.003 to 0.0002). LightGBM alone is simpler and would do just as well.
 - Graph, image and time-series networks were also tried and were no better.
 
 ## 5. Run it
@@ -184,10 +191,10 @@ This runs the service. Training also needs `pip install torch scipy`.
 # about 15 minutes on a 16-thread laptop
 uv run jupyter nbconvert --to notebook --execute --inplace notebook.ipynb
 
-# deep learning: about 15 minutes on a laptop GPU, 2 hours or more without one
+# deep learning: about 2 hours on the same laptop, faster with an NVIDIA GPU
 uv run jupyter nbconvert --to notebook --execute --inplace deep_learning.ipynb
 
-# optional: about 20 minutes and 300 MB of downloads
+# optional: 800 MB of downloads, 2 hours or more because the free map server limits heavy use
 uv run python scripts/download_data.py
 uv run python scripts/build_features.py
 ```
@@ -216,9 +223,9 @@ curl -X POST http://localhost:9696/predict -H "Content-Type: application/json" -
 {
   "h3_index": "871f15ad3ffffff",
   "state": "Hamburg",
-  "probability": 0.9884,
+  "probability": 0.9893,
   "new_charger_expected": true,
-  "threshold": 0.3289,
+  "threshold": 0.3348,
   "rank": 1,
   "hexagons": 78367,
   "existing_devices": 264,
@@ -227,8 +234,8 @@ curl -X POST http://localhost:9696/predict -H "Content-Type: application/json" -
   "forecast_start": "2026-11-01",
   "forecast_end": "2027-10-31",
   "top_factors": [
-    {"feature": "chain_rollout", "label": "Sites expected to be equipped at their chains' pace", "value": 4.5, "effect": 1.707},
-    {"feature": "built_share", "label": "Built-up share of the land", "value": 0.84, "effect": 1.352}
+    {"feature": "chain_rollout", "label": "Sites expected to be equipped at their chains' pace", "value": 4.5, "effect": 1.486},
+    {"feature": "built_share", "label": "Built-up share of the land", "value": 0.84, "effect": 1.04}
     ... 3 more
   ],
   "boundary": [... hexagon corners]
@@ -236,6 +243,8 @@ curl -X POST http://localhost:9696/predict -H "Content-Type: application/json" -
 ```
 
 `effect` shows how strongly a feature pushed the LightGBM half of the forecast up or down (SHAP value, in log-odds). The network half is calculated for every hexagon by `train.py` and stored in `model.bin`, so the service does not need PyTorch. A location outside Germany returns 404, and invalid coordinates return 422.
+
+![Forecast map of Hamburg](images/map_hamburg.png)
 
 | Map of Germany | API documentation |
 |---|---|
@@ -254,7 +263,7 @@ Check it from a second terminal, or open <http://localhost:9696>:
 uv run python scripts/test_api.py
 ```
 
-The image contains only the runtime packages, the model and the newest feature table, and it runs as a non-root user. It needs about 230 MB of memory.
+The image contains only the runtime packages, the model and the newest feature table, and it runs as a non-root user. It needs about 310 MB of memory.
 
 ## 8. Deployment
 
@@ -292,7 +301,7 @@ Free services sleep when unused, so the first request can take a minute.
 ## 9. Limitations
 
 - **A forecast is not a recommendation.** The model learns where chargers *were* built. A low probability does not mean a low need.
-- **First chargers are hard to predict.** In hexagons without any device, PR-AUC is 0.158 (population ranking: 0.110).
+- **First chargers are hard to predict.** In hexagons without any device, PR-AUC is 0.159 (population ranking: 0.110).
 - **Probabilities are slightly too high** (LightGBM predicted 7.8% on average in the test year, 6.6% was observed), because growth has slowed.
 - **The register is incomplete.** Removed chargers are not listed, and operators report late, so recent months are probably undercounted.
 - **Past counts are reconstructed** from one register published in December 2026, not from the registers of each year.
@@ -305,7 +314,7 @@ Free services sleep when unused, so the first request can take a minute.
 ├── deep_learning.ipynb    site data, neural network, comparison of all models
 ├── train.py               trains the final models, writes model.bin and network.pt
 ├── predict.py             FastAPI service
-├── chargehex/             shared code: features, sites, neural network, validation, forecast
+├── chargehex/             shared code: features, sites and shops, neural network, validation, forecast
 ├── scripts/               download, feature building, API check
 ├── tests/                 leakage, grid, sites, validation and API tests
 ├── data/processed/        prepared tables
