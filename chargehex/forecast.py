@@ -141,7 +141,7 @@ class Forecast:
     @lru_cache(maxsize=256)  # noqa: B019 - one instance lives as long as the process
     def hexagons(self, west: float, south: float, east: float, north: float, zoom: int) -> dict:
         """GeoJSON of the hexagons in view, as detailed as the zoom level and size limit allow."""
-        wanted = 7 if zoom >= 11 else 6 if zoom >= 9 else 5 if zoom >= 7 else 4
+        wanted = 7 if zoom >= 11 else 6 if zoom >= 9 else 5 if zoom >= 6 else 4
         for resolution in range(wanted, MAP_RESOLUTIONS[0] - 1, -1):
             level = self._levels[resolution]
             view = level[level["lat"].between(south, north) & level["lon"].between(west, east)]

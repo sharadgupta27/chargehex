@@ -52,7 +52,7 @@ def test_bad_requests(payload, status):
 
 
 def test_hexagons_get_finer_with_zoom():
-    country = client.get("/hexagons", params={**GERMANY, "zoom": 6}).json()
+    country = client.get("/hexagons", params={**GERMANY, "zoom": 5}).json()
     city_view = {"west": 9.8, "south": 53.4, "east": 10.2, "north": 53.7, "zoom": 11}
     city = client.get("/hexagons", params=city_view).json()
     assert (country["resolution"], city["resolution"]) == (4, 7)

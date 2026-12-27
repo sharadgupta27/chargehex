@@ -12,7 +12,7 @@ const AREA = { 4: "about 1,800 km²", 5: "about 250 km²", 6: "about 36 km²", 7
 
 const byId = (id) => document.getElementById(id);
 const percent = (p) => (p < 0.1 ? (p * 100).toFixed(1) : Math.round(p * 100)) + "%";
-const number = (n) => n.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+const number = (n) => n.toLocaleString("en-GB", { maximumFractionDigits: n >= 100 ? 0 : 2 });
 const colour = (p) => STEPS.findLast(([from]) => p >= from)[1];
 
 function element(tag, text, className) {
@@ -72,7 +72,7 @@ function showResult(result) {
   byId("facts").replaceChildren(...[
     ["State", result.state],
     ["Rank", `${number(result.rank)} of ${number(result.hexagons)}`],
-    ["Charging devices today", number(result.existing_devices)],
+    ["Existing charging devices", number(result.existing_devices)],
     ["of which fast", number(result.existing_fast_devices)],
     ["Residents", number(result.population)],
     ["Hexagon", result.h3_index],

@@ -1,0 +1,300 @@
+# ChargeHex: where will Germany's next EV chargers appear?
+
+ChargeHex estimates, for any location in Germany, the probability that **at least one new public EV charging device starts operating nearby within the next 12 months**. It combines the official charging register with census data, OpenStreetMap and satellite land cover on a grid of hexagons, and serves the forecast as a web map and an API.
+
+![Forecast map of Hamburg](images/map_hamburg.png)
+
+**Result:** on a year the model never saw, it reaches a PR-AUC of **0.562**, compared with 0.508 for simply ranking places by population. Of its 1,000 highest ranked hexagons, 84% did get a new charging device.
+
+**Contents:** [Problem](#1-problem) · [Data](#2-data) · [EDA](#3-exploratory-data-analysis) · [Models](#4-models) · [Run it](#5-run-it) · [API](#6-the-service) · [Docker](#7-docker) · [Kubernetes and cloud](#8-deployment) · [Limits](#9-limitations) · [Project files](#10-project-files)
+
+---
+
+## 1. Problem
+
+Germany's public charging network grows by about 20,000 devices a year, but not evenly. New devices follow population, traffic, land use and earlier investment.
+
+**Question:** given what is known about an area today, will a new public charging device start operating there in the next 12 months?
+
+| Who | How they would use the forecast |
+|---|---|
+| Electricity grid operators | See where charging demand on local grids is likely to grow, and plan upgrades |
+| Municipalities | Find populated areas the market will probably not serve soon, and target funding there |
+| Charging companies | Rank areas by expected activity, including that of competitors |
+
+**Machine learning task:** binary classification. One row is one hexagon at one date. The target is 1 if at least one device in the hexagon starts operating in the 12 months from that date.
+
+**Hexagons:** [H3](https://h3geo.org/) divides the Earth into numbered hexagons. At the size used here (resolution 7) each covers about 5 km², and Germany needs 78,367 of them. A common grid makes it easy to join very different datasets and to look at an area's neighbours.
+
+**Metric:** PR-AUC (average precision), because only 7 to 9% of hexagons are positive. A random ranking would score about 0.07. The **baseline to beat** is ranking hexagons by population, which is simple and already strong.
+
+## 2. Data
+
+All sources are free and need no account.
+
+| Source | Used for |
+|---|---|
+| [Charging register](https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/start.html), Bundesnetzagentur, 8 December 2026 | Target and charging history |
+| [Census 2022](https://www.zensus2022.de/DE/Ergebnisse-des-Zensus/gitterzellen.html), 1 km grids | Residents, rent, home ownership, apartment buildings, age |
+| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date | Supermarkets, fuel stations, hotels, car dealers, motorways |
+| [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), satellite land cover | Built-up, tree and crop shares |
+| [BKG VG250](https://gdz.bkg.bund.de/index.php/default/verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html) | National border, federal states |
+
+**The prepared tables are committed** in [`data/processed/`](data/processed), so nothing has to be downloaded. All 36 features are described in [`data/README.md`](data/README.md).
+
+### Splitting by time
+
+| Cutoff | Role | The target covers |
+|---|---|---|
+| 1 Nov 2022, 1 Nov 2023 | Training | The following 12 months |
+| 1 Nov 2024 | Validation: all choices are made here | Nov 2024 – Oct 2025 |
+| 1 Nov 2025 | **Test** | Nov 2025 – Oct 2026 |
+| 1 Nov 2026 | Live forecast in the service | Nov 2026 – Oct 2027 |
+
+### Keeping the future out
+
+- Every time-dependent feature drops records from the cutoff date onwards. [Automated tests](tests/test_leakage.py) check this.
+- Map data is queried **as it was on each cutoff date**, and OSM charging stations are never used.
+- The list of hexagons depends only on the national border. An early experiment added every hexagon that has a charger, so merely being on the list gave the answer away and inflated the score.
+
+## 3. Exploratory data analysis
+
+The full analysis is in [`notebook.ipynb`](notebook.ipynb).
+
+![Maps of residents, charging devices and built-up land](images/eda_maps.png)
+
+- **Imbalanced target.** The share of positive hexagons falls from 8.7% (2022) to 6.6% (2025).
+- **Two different problems.** Hexagons that already have a device get another in 25 to 38% of cases. Those without get their first in only 1.6 to 4%.
+- **Residents and built-up land** separate best. In the top tenth of hexagons about 47% are positive, at the bottom almost none.
+- **Missing values mean something:** 82% of hexagons have no device, and rent is withheld or absent in 13%.
+- **Errors found:** 188 devices share one point in the North Sea, although their addresses are in 19 inland towns. They were dropped.
+- **Neighbours resemble each other** (Moran's I of 0.23 for the target), so random train/test splits would look too good.
+
+| Positive share over time and by state | Positive share by feature |
+|---|---|
+| ![Target analysis](images/eda_target.png) | ![Relationships](images/eda_relationships.png) |
+
+**Feature importance.** Built-up share from satellite data comes first, then population, supermarkets and fuel stations.
+
+![Feature importance](images/feature_importance.png)
+
+## 4. Models
+
+Four model types were tuned on the 2024 cutoff, with 10 to 36 settings each. *Spatial CV* trains on part of Germany and scores a later year in regions the model has never seen.
+
+| Model | Validation PR-AUC (2024) | Spatial CV PR-AUC | Test PR-AUC (2025) |
+|---|:-:|:-:|:-:|
+| Population ranking (baseline) | 0.529 | 0.531 | 0.508 |
+| Logistic regression | 0.578 | 0.579 | – |
+| Random forest | 0.584 | 0.584 | – |
+| XGBoost | 0.584 | 0.581 | – |
+| **LightGBM (chosen)** | **0.584** | **0.580** | **0.562** |
+
+**Why LightGBM?** The three tree models are practically tied, and logistic regression is close behind. LightGBM is saved in about 1 MB and explains each forecast exactly, which suits a small web service.
+
+**Is the gain real?** Yes. Resampling whole regions gives a 95% interval of 0.044 to 0.065 for the gain over population on the test year.
+
+![Calibration and precision-recall on the test year](images/test_results.png)
+
+**What does each data source add?** Validation PR-AUC when one group is removed:
+
+| Removed | Change |
+|---|:-:|
+| Points of interest | −0.008 |
+| Charging history | −0.004 |
+| Land cover | −0.002 |
+| Population | −0.001 |
+| Socio-economic | −0.001 |
+| Network access | −0.001 |
+| Everything except charging history and population | −0.019 |
+
+The groups overlap, because most of them partly measure how urban a place is. Travel cost over the hexagon network added nothing measurable.
+
+![Forecast compared with what happened](images/forecast_vs_actual.png)
+
+## 5. Run it
+
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a tool that installs Python 3.12 and the exact package versions listed in `uv.lock`.
+
+```bash
+git clone https://github.com/<user>/chargehex.git
+cd chargehex
+uv sync                          # creates the virtual environment in .venv
+
+uv run python train.py           # trains, prints the scores, writes model.bin
+uv run pytest                    # runs the tests
+uv run uvicorn predict:app --port 9696
+```
+
+Then open <http://localhost:9696> for the map.
+
+`uv run` uses the virtual environment automatically. To activate it yourself:
+
+```bash
+source .venv/bin/activate        # Linux and macOS
+.venv\Scripts\Activate.ps1       # Windows PowerShell
+```
+
+<details>
+<summary>Without uv</summary>
+
+Use Python 3.12:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+</details>
+
+<details>
+<summary>Re-run the notebook, or rebuild the data from the original sources</summary>
+
+```bash
+# about 15 minutes on a 16-thread laptop
+uv run jupyter nbconvert --to notebook --execute --inplace notebook.ipynb
+
+# optional: about 20 minutes and 300 MB of downloads
+uv run python scripts/download_data.py
+uv run python scripts/build_features.py
+```
+
+The register's file name contains its date and may disappear from the server. The committed tables keep the results repeatable.
+
+</details>
+
+## 6. The service
+
+[`predict.py`](predict.py) is a [FastAPI](https://fastapi.tiangolo.com/) application. Callers send only a location, and the service looks up the hexagon and its features.
+
+| Address | Purpose |
+|---|---|
+| `GET /` | Interactive map |
+| `POST /predict` | Forecast for one location |
+| `GET /hexagons` | Hexagons in view, used by the map |
+| `GET /health` | Confirms that the model is loaded |
+| `GET /docs` | Interactive API documentation |
+
+```bash
+curl -X POST http://localhost:9696/predict -H "Content-Type: application/json" -d '{"lat": 53.5511, "lon": 9.9937}'
+```
+
+```text
+{
+  "h3_index": "871f15ad3ffffff",
+  "state": "Hamburg",
+  "probability": 0.9755,
+  "new_charger_expected": true,
+  "threshold": 0.3522,
+  "rank": 6,
+  "hexagons": 78367,
+  "existing_devices": 264,
+  "existing_fast_devices": 16,
+  "population": 19284,
+  "forecast_start": "2026-11-01",
+  "forecast_end": "2027-10-31",
+  "top_factors": [
+    {"feature": "built_share", "label": "Built-up share of the land", "value": 0.84, "effect": 1.515},
+    {"feature": "population", "label": "Residents here", "value": 19284.12, "effect": 1.113}
+    ... 3 more
+  ],
+  "boundary": [... hexagon corners]
+}
+```
+
+`effect` shows how strongly a feature pushed the forecast up or down (SHAP value, in log-odds). A location outside Germany returns 404, and invalid coordinates return 422.
+
+| Map of Germany | API documentation |
+|---|---|
+| ![Overview map](images/map_overview.png) | ![API documentation](images/api_docs.png) |
+
+## 7. Docker
+
+```bash
+docker build -t chargehex .
+docker run --rm -p 9696:9696 chargehex
+```
+
+Check it from a second terminal, or open <http://localhost:9696>:
+
+```bash
+uv run python scripts/test_api.py
+```
+
+The image contains only the runtime packages, the model and the newest feature table, and it runs as a non-root user. It needs about 210 MB of memory.
+
+## 8. Deployment
+
+### Kubernetes (deployed and tested)
+
+You need Docker, [kind](https://kind.sigs.k8s.io/) (Kubernetes inside Docker) and kubectl. On Windows, run this in Git Bash:
+
+```bash
+bash deploy/kubernetes/deploy.sh
+uv run python scripts/test_api.py http://localhost:30096
+```
+
+The script builds the image, creates a local cluster and starts two copies of the service with health checks. The map is then at <http://localhost:30096>.
+
+![Service running on Kubernetes](images/kubernetes_test.png)
+
+The same app, opened from the cluster:
+
+![Map served by Kubernetes](images/kubernetes_map.png)
+
+Remove everything with `kind delete cluster --name chargehex`.
+
+**On a remote cluster:** push the image to a registry, set `newName` in [`kustomization.yaml`](deploy/kubernetes/kustomization.yaml) to its address, and run `kubectl apply -k deploy/kubernetes`.
+
+### Public URL with Render
+
+[`render.yaml`](render.yaml) describes the service for [Render](https://render.com/docs/free), which has a free tier and builds the Dockerfile straight from GitHub:
+
+1. Push this repository to GitHub.
+2. In Render, choose **New → Blueprint** and select the repository.
+3. Test it: `uv run python scripts/test_api.py https://<service>.onrender.com`
+
+Free services sleep when unused, so the first request can take a minute.
+
+## 9. Limitations
+
+- **A forecast is not a recommendation.** The model learns where chargers *were* built. A low probability does not mean a low need.
+- **First chargers are hard to predict.** In hexagons without any device, PR-AUC is 0.151 (population ranking: 0.110).
+- **Probabilities are slightly too high** (7.8% predicted, 6.6% observed in the test year), because growth has slowed.
+- **The register is incomplete.** Removed chargers are not listed, and operators report late, so recent months are probably undercounted.
+- **Past counts are reconstructed** from one register published in December 2026, not from the registers of each year.
+- **Travel times are rough,** calculated between neighbouring hexagons rather than on real streets.
+
+## 10. Project files
+
+```text
+├── notebook.ipynb         EDA, feature importance, tuning, final test
+├── train.py               trains the final model, writes model.bin
+├── predict.py             FastAPI service
+├── chargehex/             shared code: features, grid, network, validation, forecast
+├── scripts/               download, feature building, API check
+├── tests/                 leakage, grid, validation and API tests
+├── data/processed/        prepared tables
+├── static/                map page
+├── deploy/kubernetes/     manifests and deployment script
+├── Dockerfile
+├── render.yaml            cloud deployment
+└── .github/workflows/     tests and image build on every push
+```
+
+| Evaluation criterion | Where |
+|---|---|
+| Problem description | [Section 1](#1-problem) |
+| EDA | [Section 3](#3-exploratory-data-analysis), notebook sections 1–6 |
+| Model training | [Section 4](#4-models), notebook sections 7–9 |
+| Exporting notebook to script | [`train.py`](train.py) |
+| Reproducibility | [Section 5](#5-run-it), committed data |
+| Model deployment | [Section 6](#6-the-service), [`predict.py`](predict.py) |
+| Dependencies and environment | [Section 5](#5-run-it), `pyproject.toml`, `uv.lock` |
+| Containerization | [Section 7](#7-docker), [`Dockerfile`](Dockerfile) |
+| Cloud deployment | [Section 8](#8-deployment), [`deploy/kubernetes/`](deploy/kubernetes) |
+
+## Attribution
+
+Charging data: Bundesnetzagentur.de. Census: Statistische Ämter des Bundes und der Länder, Zensus 2022. Map data: © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). Land cover: © ESA WorldCover project 2021, contains modified Copernicus Sentinel data (2021), CC BY 4.0. Boundaries: © BKG. Map library: [Leaflet](https://leafletjs.com/), BSD 2-Clause.
