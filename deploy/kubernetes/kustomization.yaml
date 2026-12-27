@@ -1,0 +1,17 @@
+# Apply with: kubectl apply -k deploy/kubernetes
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: chargehex
+labels:
+  - pairs:
+      app.kubernetes.io/name: chargehex
+    includeSelectors: true
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+# On a remote cluster, point this at an image the cluster can pull,
+# for example newName: ghcr.io/<user>/chargehex
+images:
+  - name: chargehex
+    newTag: "1.0.0"

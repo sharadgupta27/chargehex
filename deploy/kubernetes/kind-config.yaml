@@ -1,0 +1,10 @@
+# Local cluster that publishes the service on http://localhost:30096
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: chargehex
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30096
+        hostPort: 30096
+        listenAddress: 127.0.0.1

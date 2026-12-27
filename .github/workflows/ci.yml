@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.11"
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t chargehex .
+      - name: Start the container and call the API
+        run: |
+          docker run -d --name chargehex -p 9696:9696 chargehex
+          curl --fail --retry 20 --retry-delay 2 --retry-all-errors http://localhost:9696/health
+          curl --fail -X POST http://localhost:9696/predict \
+            -H "Content-Type: application/json" -d '{"lat": 53.5511, "lon": 9.9937}'

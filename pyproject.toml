@@ -1,0 +1,55 @@
+[project]
+name = "chargehex"
+version = "0.1.0"
+description = "Forecast where new public EV chargers will start operating in Germany, on an H3 hexagon grid"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# Runtime dependencies only: this is what goes into the Docker image.
+dependencies = [
+    "fastapi>=0.115",
+    "h3>=4.1",
+    "lightgbm>=4.5",
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "pyarrow>=17",
+    "pydantic>=2.8",
+    "scikit-learn>=1.5",
+    "uvicorn>=0.30",
+]
+
+[dependency-groups]
+# Data preparation, notebook and tests.
+dev = [
+    "geopandas>=1.0",
+    "httpx>=0.27",
+    "ipykernel>=6.29",
+    "jupyter>=1.1",
+    "matplotlib>=3.9",
+    "nbconvert>=7.16",
+    "pyproj>=3.6",
+    "pytest>=8.3",
+    "rasterio>=1.4",
+    "requests>=2.32",
+    "ruff>=0.8",
+    "scipy>=1.14",
+    "shap>=0.46",
+    "xgboost-cpu>=2.1; sys_platform != 'darwin'",
+    "xgboost>=2.1; sys_platform == 'darwin'",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF100"]
+
+[tool.ruff.lint.per-file-ignores]
+"*.ipynb" = ["E402", "E501"]

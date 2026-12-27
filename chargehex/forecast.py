@@ -1,0 +1,165 @@
+"""The live forecast: model and newest features, loaded once and kept in memory."""
+
+from __future__ import annotations
+
+import datetime as dt
+import pickle
+from functools import lru_cache
+from pathlib import Path
+
+import h3
+import numpy as np
+import pandas as pd
+
+from chargehex.config import HORIZON_MONTHS
+from chargehex.grid import to_cell
+
+MAP_RESOLUTIONS = (4, 5, 6, 7)
+MAX_MAP_CELLS = 4000
+
+# How the most influential features are described to people.
+LABELS = {
+    "devices": "Charging devices here",
+    "fast_devices": "Fast chargers here",
+    "devices_added_1y": "Devices added here last year",
+    "fast_devices_added_1y": "Fast chargers added here last year",
+    "charge_points": "Charge points here",
+    "operators": "Charging companies active here",
+    "months_since_last": "Months since the last new device",
+    "devices_ring1": "Devices in adjacent hexagons",
+    "devices_added_1y_ring1": "Devices added in adjacent hexagons last year",
+    "devices_ring3": "Devices in the wider area",
+    "devices_added_1y_ring3": "Devices added in the wider area last year",
+    "population": "Residents here",
+    "population_ring1": "Residents in adjacent hexagons",
+    "population_ring3": "Residents in the wider area",
+    "rent_eur_m2": "Average rent (EUR/m²)",
+    "ownership_pct": "Home ownership (%)",
+    "apartment_share": "Share of dwellings in apartment buildings",
+    "mean_age": "Average age",
+    "supermarkets": "Supermarkets here",
+    "fuel_stations": "Fuel stations here",
+    "motorway_junctions": "Motorway junction nodes here",
+    "motorway_services": "Motorway service areas here",
+    "hotels": "Hotels here",
+    "car_dealers": "Car dealers here",
+    "diy_stores": "DIY stores here",
+    "supermarkets_ring1": "Supermarkets in adjacent hexagons",
+    "fuel_stations_ring1": "Fuel stations in adjacent hexagons",
+    "built_share": "Built-up share of the land",
+    "tree_share": "Tree cover share",
+    "crop_share": "Cropland share",
+    "built_share_ring1": "Built-up share of adjacent hexagons",
+    "motorway_km": "Motorway length here (km)",
+    "trunk_km": "Trunk road length here (km)",
+    "cost_to_junction_min": "Approx. minutes to a motorway junction",
+    "cost_to_fast_charger_min": "Approx. minutes to a fast charger",
+    "cost_to_city_min": "Approx. minutes to a dense urban area",
+}
+
+
+class OutsideGridError(LookupError):
+    """The location is not covered by the forecast."""
+
+
+class Forecast:
+    """Scores every hexagon at start-up, so that requests are simple lookups."""
+
+    def __init__(self, model_path: Path, features_path: Path):
+        with model_path.open("rb") as file:
+            bundle = pickle.load(file)
+        self.model = bundle["model"]
+        self.features: list[str] = bundle["features"]
+        self.threshold: float = bundle["threshold"]
+        self.metrics: dict = bundle["metrics"]
+        self.created_at: str = bundle["created_at"]
+
+        table = pd.read_parquet(features_path).set_index("h3")
+        cutoff = table.pop("cutoff").iloc[0]
+        self.window_start: dt.date = cutoff.date()
+        end = cutoff + pd.DateOffset(months=HORIZON_MONTHS) - pd.Timedelta(days=1)
+        self.window_end: dt.date = end.date()
+
+        table["probability"] = self.model.predict_proba(table[self.features], num_threads=1)[:, 1]
+        table["rank"] = table["probability"].rank(ascending=False, method="first").astype(int)
+        self.table = table
+        self._levels = {resolution: self._aggregate(resolution) for resolution in MAP_RESOLUTIONS}
+
+    def _aggregate(self, resolution: int) -> pd.DataFrame:
+        """Average the forecast over larger hexagons, for zoomed-out maps."""
+        parents = [h3.cell_to_parent(cell, resolution) for cell in self.table.index]
+        grouped = self.table.groupby(np.array(parents))
+        level = grouped.agg(
+            probability=("probability", "mean"),
+            devices=("devices", "sum"),
+            population=("population", "sum"),
+        )
+        level[["lat", "lon"]] = [h3.cell_to_latlng(cell) for cell in level.index]
+        return level
+
+    def explain(self, cell: str, top: int = 5) -> list[dict]:
+        """Features that moved this forecast most, as SHAP values in log-odds."""
+        row = self.table.loc[[cell], self.features]
+        effects = self.model.predict_proba(row, pred_contrib=True, num_threads=1)[0][:-1]
+        factors = []
+        for i in np.argsort(-np.abs(effects))[:top]:
+            name = self.features[i]
+            value = float(row.iloc[0, i])
+            factors.append(
+                {
+                    "feature": name,
+                    "label": LABELS[name],
+                    "value": None if np.isnan(value) else round(value, 2),
+                    "effect": round(float(effects[i]), 3),
+                }
+            )
+        return factors
+
+    def predict(self, lat: float, lon: float) -> dict:
+        """Forecast for the hexagon that contains a coordinate."""
+        cell = to_cell(lat, lon)
+        if cell not in self.table.index:
+            raise OutsideGridError(f"({lat}, {lon}) is outside Germany's hexagon grid")
+        row = self.table.loc[cell]
+        return {
+            "h3_index": cell,
+            "state": row["state"],
+            "probability": round(float(row["probability"]), 4),
+            "new_charger_expected": bool(row["probability"] >= self.threshold),
+            "threshold": round(self.threshold, 4),
+            "rank": int(row["rank"]),
+            "hexagons": len(self.table),
+            "existing_devices": int(row["devices"]),
+            "existing_fast_devices": int(row["fast_devices"]),
+            "population": round(float(row["population"])),
+            "forecast_start": self.window_start,
+            "forecast_end": self.window_end,
+            "top_factors": self.explain(cell),
+            "boundary": h3.cell_to_boundary(cell),
+        }
+
+    @lru_cache(maxsize=256)  # noqa: B019 - one instance lives as long as the process
+    def hexagons(self, west: float, south: float, east: float, north: float, zoom: int) -> dict:
+        """GeoJSON of the hexagons in view, as detailed as the zoom level and size limit allow."""
+        wanted = 7 if zoom >= 11 else 6 if zoom >= 9 else 5 if zoom >= 7 else 4
+        for resolution in range(wanted, MAP_RESOLUTIONS[0] - 1, -1):
+            level = self._levels[resolution]
+            view = level[level["lat"].between(south, north) & level["lon"].between(west, east)]
+            if len(view) <= MAX_MAP_CELLS:
+                break
+        features = []
+        for cell, row in zip(view.index, view.itertuples(index=False), strict=True):
+            ring = [[round(lon, 5), round(lat, 5)] for lat, lon in h3.cell_to_boundary(cell)]
+            features.append(
+                {
+                    "type": "Feature",
+                    "id": cell,
+                    "geometry": {"type": "Polygon", "coordinates": [[*ring, ring[0]]]},
+                    "properties": {
+                        "probability": round(float(row.probability), 4),
+                        "devices": int(row.devices),
+                        "population": round(float(row.population)),
+                    },
+                }
+            )
+        return {"type": "FeatureCollection", "resolution": resolution, "features": features}

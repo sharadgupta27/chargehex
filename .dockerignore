@@ -1,0 +1,11 @@
+# Ignore everything, then allow what the service needs.
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!predict.py
+!model.bin
+!chargehex/
+!static/
+!data/processed/hex_latest.parquet
+**/__pycache__

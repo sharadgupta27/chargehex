@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChargeHex: where Germany's next EV chargers may appear</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path fill='%231757ac' d='M16 1l13 7.5v15L16 31 3 23.500v-15z'/><path fill='white' d='M18 6l-8 12h5l-1 8 8-12h-5z'/></svg>">
+  <link rel="stylesheet" href="/static/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main id="map" aria-label="Forecast map of Germany"></main>
+  <aside class="panel">
+    <header>
+      <h1>ChargeHex</h1>
+      <p>Chance that a new public EV charging device starts operating within 12 months<span id="window"></span>.</p>
+    </header>
+    <form id="search">
+      <label for="coordinates">Coordinates, or click the map</label>
+      <div class="row">
+        <input id="coordinates" placeholder="53.5511, 9.9937" autocomplete="off">
+        <button type="submit">Forecast</button>
+      </div>
+      <div class="places" id="places"></div>
+    </form>
+    <section id="result" aria-live="polite" hidden>
+      <div class="headline"><strong id="probability"></strong><span id="verdict"></span></div>
+      <div class="meter"><div id="fill"></div><div id="threshold" title="Decision threshold"></div></div>
+      <dl id="facts"></dl>
+      <h2>What moved this forecast most</h2>
+      <ul id="factors"></ul>
+    </section>
+    <p id="message" role="alert"></p>
+    <footer>
+      <div class="legend" id="legend"></div>
+      <p id="detail"></p>
+      <p>A forecast of where chargers are likely to be built, not of where they are needed. <a href="/docs">API</a></p>
+    </footer>
+  </aside>
+  <script src="/static/leaflet/leaflet.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
