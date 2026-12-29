@@ -11,7 +11,7 @@ resources:
   - deployment.yaml
   - service.yaml
 # On a remote cluster, point this at an image the cluster can pull,
-# for example newName: ghcr.io/<user>/chargehex
+# for example newName: ghcr.io/sharadgupta27/chargehex
 images:
   - name: chargehex
     newTag: "1.0.0"

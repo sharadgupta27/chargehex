@@ -1,8 +1,10 @@
 "use strict";
 
+// From light to dark, so that the order is clear without telling the hues apart.
+// The same colours are used for the forecast in chargehex/plotting.py.
 const STEPS = [
-  [0.0, "#e3eefb"], [0.05, "#b6d5f8"], [0.1, "#84b9f3"], [0.2, "#519ced"],
-  [0.4, "#2370cd"], [0.6, "#0f4a96"], [0.8, "#082a5c"],
+  [0.0, "#fdf5bf"], [0.05, "#cbe99c"], [0.1, "#82d39f"], [0.2, "#2fb4b4"],
+  [0.4, "#1b82c4"], [0.6, "#2c4fa8"], [0.8, "#2d1b69"],
 ];
 const PLACES = {
   Hamburg: [53.5511, 9.9937], Berlin: [52.52, 13.405], Munich: [48.1372, 11.5755],
@@ -31,7 +33,7 @@ map.fitBounds([[47.3, 5.9], [55.0, 15.0]]);
 
 const hexLayer = L.geoJSON(null, {
   style: ({ properties }) => ({
-    fillColor: colour(properties.probability), fillOpacity: 0.72, color: "#ffffff", weight: 0.5,
+    fillColor: colour(properties.probability), fillOpacity: 0.78, color: "#ffffff", weight: 0.5,
   }),
   onEachFeature: ({ properties }, layer) => layer.bindTooltip(
     `${percent(properties.probability)} · ${number(properties.devices)} devices · ` +
@@ -91,7 +93,7 @@ function showResult(result) {
   }));
   byId("result").hidden = false;
   selection?.remove();
-  selection = L.polygon(result.boundary, { color: "#f47230", weight: 3, fill: false, interactive: false }).addTo(map);
+  selection = L.polygon(result.boundary, { color: "#e8175d", weight: 4, fill: false, interactive: false }).addTo(map);
 }
 
 function clearResult() {

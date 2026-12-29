@@ -19,7 +19,8 @@ _RAMPS = {
     "residents": ["#f3eefc", "#d3c1f5", "#a988ea", "#7c4dd6", "#5a2bae", "#34136e"],  # violet
     "chargers": ["#fdf0e7", "#fccba8", "#f99d66", "#f47230", "#c04a0f", "#742803"],  # orange
     "built_up": ["#e5f6f1", "#a3e4d1", "#4fcdad", "#00b894", "#007d66", "#00483b"],  # aqua
-    "forecast": ["#eef4fb", "#b6d5f8", "#6aabf1", "#257de0", "#1757ac", "#0e3d7e"],  # blue
+    # Yellow to indigo, the same colours as on the web map (static/app.js).
+    "forecast": ["#fdf5bf", "#cbe99c", "#82d39f", "#2fb4b4", "#1b82c4", "#2c4fa8", "#2d1b69"],
 }
 LAYERS = {
     name: LinearSegmentedColormap.from_list(f"chargehex_{name}", ramp)
