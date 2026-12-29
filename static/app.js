@@ -94,6 +94,12 @@ function showResult(result) {
   selection = L.polygon(result.boundary, { color: "#f47230", weight: 3, fill: false, interactive: false }).addTo(map);
 }
 
+function clearResult() {
+  byId("result").hidden = true;
+  selection?.remove();
+  selection = null;
+}
+
 async function forecast(lat, lon, zoom) {
   const request = ++latestForecast;
   byId("message").textContent = "";
@@ -108,11 +114,12 @@ async function forecast(lat, lon, zoom) {
     const result = response.ok ? await response.json() : null;
     if (request !== latestForecast) return; // another place was chosen in the meantime
     if (result) return showResult(result);
-    byId("result").hidden = true;
+    clearResult();
     byId("message").textContent = response.status === 404
       ? "That point is outside Germany." : "The forecast failed. Check the coordinates.";
   } catch {
     if (request !== latestForecast) return;
+    clearResult();
     byId("message").textContent = "The service did not answer. Please try again.";
   }
 }
