@@ -18,11 +18,11 @@ Germany's public charging network grows by about 20,000 devices a year, but not 
 
 **Question:** given what is known about an area today, will a new public charging device start operating there in the next 12 months?
 
-| Who | How they would use the forecast |
-|---|---|
-| Electricity grid operators | See where charging demand on local grids is likely to grow, and plan upgrades |
-| Municipalities | Find populated areas the market will probably not serve soon, and target funding there |
-| Charging companies | Rank areas by expected activity, including that of competitors |
+| Who                        | How they would use the forecast                                                        |
+| -------------------------- | -------------------------------------------------------------------------------------- |
+| Electricity grid operators | See where charging demand on local grids is likely to grow, and plan upgrades          |
+| Municipalities             | Find populated areas the market will probably not serve soon, and target funding there |
+| Charging companies         | Rank areas by expected activity, including that of competitors                         |
 
 **Machine learning task:** binary classification. One row is one hexagon at one date. The target is 1 if at least one device in the hexagon starts operating in the 12 months from that date.
 
@@ -34,24 +34,24 @@ Germany's public charging network grows by about 20,000 devices a year, but not 
 
 All sources are free and need no account.
 
-| Source | Used for |
-|---|---|
-| [Charging register](https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/start.html), Bundesnetzagentur, 8 December 2026 | Target and charging history |
-| [Census 2022](https://www.zensus2022.de/DE/Ergebnisse-des-Zensus/gitterzellen.html), 1 km grids | Residents, rent, home ownership, apartment buildings, age |
-| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date | Shops of every kind, fuel stations and hotels (485,000 to 535,000 per date), with their chain and position; motorways |
-| [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), satellite land cover | Built-up, tree and crop shares |
-| [BKG VG250](https://gdz.bkg.bund.de/index.php/default/verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html) | National border, federal states |
+| Source                                                                                                                                             | Used for                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [Charging register](https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/start.html), Bundesnetzagentur, 8 December 2026 | Target and charging history                                                                                           |
+| [Census 2022](https://www.zensus2022.de/DE/Ergebnisse-des-Zensus/gitterzellen.html), 1 km grids                                                     | Residents, rent, home ownership, apartment buildings, age                                                             |
+| [OpenStreetMap](https://overpass-api.de/), as mapped on each cutoff date                                                                            | Shops of every kind, fuel stations and hotels (485,000 to 535,000 per date), with their chain and position; motorways |
+| [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), satellite land cover                                                              | Built-up, tree and crop shares                                                                                        |
+| [BKG VG250](https://gdz.bkg.bund.de/index.php/default/verwaltungsgebiete-1-250-000-stand-01-01-vg250-01-01.html)                                    | National border, federal states                                                                                       |
 
 **The prepared tables are committed** in [`data/processed/`](data/processed), so nothing has to be downloaded. All features are described in [`data/README.md`](data/README.md).
 
 ### Splitting by time
 
-| Cutoff | Role | The target covers |
-|---|---|---|
-| 1 Nov 2022, 1 Nov 2023 | Training | The following 12 months |
-| 1 Nov 2024 | Validation: all choices are made here | Nov 2024 – Oct 2025 |
-| 1 Nov 2025 | **Test** | Nov 2025 – Oct 2026 |
-| 1 Nov 2026 | Live forecast in the service | Nov 2026 – Oct 2027 |
+| Cutoff                 | Role                                  | The target covers       |
+| ---------------------- | ------------------------------------- | ----------------------- |
+| 1 Nov 2022, 1 Nov 2023 | Training                              | The following 12 months |
+| 1 Nov 2024             | Validation: all choices are made here | Nov 2024 – Oct 2025    |
+| 1 Nov 2025             | **Test**                        | Nov 2025 – Oct 2026    |
+| 1 Nov 2026             | Live forecast in the service          | Nov 2026 – Oct 2027    |
 
 ### Keeping the future out
 
@@ -72,8 +72,8 @@ The full analysis is in [`notebook.ipynb`](notebook.ipynb).
 - **Errors found:** 188 devices share one point in the North Sea, although their addresses are in 19 inland towns. They were dropped.
 - **Neighbours resemble each other** (Moran's I of 0.23 for the target), so random train/test splits would look too good.
 
-| Positive share over time and by state | Positive share by feature |
-|---|---|
+| Positive share over time and by state     | Positive share by feature                      |
+| ----------------------------------------- | ---------------------------------------------- |
 | ![Target analysis](images/eda_target.png) | ![Relationships](images/eda_relationships.png) |
 
 **Feature importance.** Built-up share from satellite data comes first, then population, supermarkets and fuel stations.
@@ -88,13 +88,13 @@ The final forecast is a **blend of LightGBM and a neural network**. It was built
 
 Four model types were tuned on the 2024 cutoff in [`notebook.ipynb`](notebook.ipynb), with 10 to 36 settings each. *Spatial CV* trains on part of Germany and scores a later year in regions the model has never seen.
 
-| Model | Validation PR-AUC (2024) | Spatial CV PR-AUC | Test PR-AUC (2025) |
-|---|:-:|:-:|:-:|
-| Population ranking (baseline) | 0.529 | 0.531 | 0.508 |
-| Logistic regression | 0.578 | 0.579 | 0.548 |
-| Random forest | 0.584 | 0.584 | 0.559 |
-| XGBoost | 0.584 | 0.581 | 0.561 |
-| LightGBM | 0.584 | 0.580 | 0.562 |
+| Model                         | Validation PR-AUC (2024) | Spatial CV PR-AUC | Test PR-AUC (2025) |
+| ----------------------------- | :----------------------: | :---------------: | :----------------: |
+| Population ranking (baseline) |          0.529          |       0.531       |       0.508       |
+| Logistic regression           |          0.578          |       0.579       |       0.548       |
+| Random forest                 |          0.584          |       0.584       |       0.559       |
+| XGBoost                       |          0.584          |       0.581       |       0.561       |
+| LightGBM                      |          0.584          |       0.580       |       0.562       |
 
 The three tree models are practically tied, and logistic regression is close behind. LightGBM went into step 2 because it is small and explains each forecast exactly.
 
@@ -104,14 +104,14 @@ The three tree models are practically tied, and logistic regression is close beh
 
 **What does each data source add?** Validation PR-AUC when one group is removed:
 
-| Removed | Change |
-|---|:-:|
-| Points of interest | −0.008 |
-| Charging history | −0.004 |
-| Land cover | −0.002 |
-| Population | −0.001 |
-| Socio-economic | −0.001 |
-| Network access | −0.001 |
+| Removed                                           | Change |
+| ------------------------------------------------- | :-----: |
+| Points of interest                                | −0.008 |
+| Charging history                                  | −0.004 |
+| Land cover                                        | −0.002 |
+| Population                                        | −0.001 |
+| Socio-economic                                    | −0.001 |
+| Network access                                    | −0.001 |
 | Everything except charging history and population | −0.019 |
 
 The groups overlap, because most of them partly measure how urban a place is. Travel cost over the hexagon network added nothing measurable.
@@ -130,13 +130,13 @@ A count of supermarkets hides which chain they belong to and whether they alread
 - **Shop features (146):** the same for all other shops. 68 kinds, from drugstores to hairdressers, are counted separately and the rarer ones together.
 - **SiteNet:** a neural network that scores every supermarket, fuel station, hotel, car dealer and DIY store on its own. It then combines them as "at least one site gets a charger": `1 − ∏(1 − pᵢ)`.
 
-| Model | Validation PR-AUC (2024) | Spatial CV PR-AUC | Test PR-AUC (2025) |
-|---|:-:|:-:|:-:|
-| LightGBM, 36 features | 0.584 | 0.580 | 0.562 |
-| LightGBM + site features | 0.587 | 0.581 | 0.566 |
-| LightGBM + site and shop features | 0.587 | 0.582 | **0.568** |
-| SiteNet (neural network) | 0.586 | 0.586 | 0.560 |
-| **Blend of the last two (chosen)** | **0.590** | **0.588** | 0.566 |
+| Model                                    | Validation PR-AUC (2024) | Spatial CV PR-AUC | Test PR-AUC (2025) |
+| ---------------------------------------- | :----------------------: | :---------------: | :----------------: |
+| LightGBM, 36 features                    |          0.584          |       0.580       |       0.562       |
+| LightGBM + site features                 |          0.587          |       0.581       |       0.566       |
+| LightGBM + site and shop features        |          0.587          |       0.582       |  **0.568**  |
+| SiteNet (neural network)                 |          0.586          |       0.586       |       0.560       |
+| **Blend of the last two (chosen)** |     **0.590**     |  **0.588**  |       0.566       |
 
 ![Test scores of all models](images/deep_comparison.png)
 
@@ -149,7 +149,7 @@ A count of supermarkets hides which chain they belong to and whether they alread
 You need [uv](https://docs.astral.sh/uv/getting-started/installation/), a tool that installs Python 3.12 and the exact package versions listed in `uv.lock`.
 
 ```bash
-git clone https://github.com/<user>/chargehex.git
+git clone https://github.com/sharadgupta27/chargehex.git
 cd chargehex
 uv sync                          # creates the virtual environment in .venv
 
@@ -160,7 +160,7 @@ uv run uvicorn predict:app --port 9696
 
 The trained models are committed, so training is optional. It runs on the processor and uses an NVIDIA GPU if a CUDA build of PyTorch is installed.
 
-Then open <http://localhost:9696> for the map.
+Then open [http://localhost:9696](http://localhost:9696) for the map.
 
 `uv run` uses the virtual environment automatically. To activate it yourself:
 
@@ -207,13 +207,13 @@ The register's file name contains its date and may disappear from the server. Th
 
 [`predict.py`](predict.py) is a [FastAPI](https://fastapi.tiangolo.com/) application. Callers send only a location, and the service looks up the hexagon and its features.
 
-| Address | Purpose |
-|---|---|
-| `GET /` | Interactive map |
-| `POST /predict` | Forecast for one location |
+| Address           | Purpose                           |
+| ----------------- | --------------------------------- |
+| `GET /`         | Interactive map                   |
+| `POST /predict` | Forecast for one location         |
 | `GET /hexagons` | Hexagons in view, used by the map |
-| `GET /health` | Confirms that the model is loaded |
-| `GET /docs` | Interactive API documentation |
+| `GET /health`   | Confirms that the model is loaded |
+| `GET /docs`     | Interactive API documentation     |
 
 ```bash
 curl -X POST http://localhost:9696/predict -H "Content-Type: application/json" -d '{"lat": 53.5511, "lon": 9.9937}'
@@ -246,8 +246,8 @@ curl -X POST http://localhost:9696/predict -H "Content-Type: application/json" -
 
 ![Forecast map of Hamburg](images/map_hamburg.png)
 
-| Map of Germany | API documentation |
-|---|---|
+| Map of Germany                           | API documentation                         |
+| ---------------------------------------- | ----------------------------------------- |
 | ![Overview map](images/map_overview.png) | ![API documentation](images/api_docs.png) |
 
 ## 7. Docker
@@ -257,7 +257,7 @@ docker build -t chargehex .
 docker run --rm -p 9696:9696 chargehex
 ```
 
-Check it from a second terminal, or open <http://localhost:9696>:
+Check it from a second terminal, or open [http://localhost:9696](http://localhost:9696):
 
 ```bash
 uv run python scripts/test_api.py
@@ -276,7 +276,7 @@ bash deploy/kubernetes/deploy.sh
 uv run python scripts/test_api.py http://localhost:30096
 ```
 
-The script builds the image, creates a local cluster and starts two copies of the service with health checks. The map is then at <http://localhost:30096>.
+The script builds the image, creates a local cluster and starts two copies of the service with health checks. The map is then at [http://localhost:30096](http://localhost:30096).
 
 ![Service running on Kubernetes](images/kubernetes_test.png)
 
@@ -326,17 +326,17 @@ Free services sleep when unused, so the first request can take a minute.
 └── .github/workflows/     tests and image build on every push
 ```
 
-| Evaluation criterion | Where |
-|---|---|
-| Problem description | [Section 1](#1-problem) |
-| EDA | [Section 3](#3-exploratory-data-analysis), notebook sections 1–6 |
-| Model training | [Section 4](#4-models), notebook sections 7–9, [`deep_learning.ipynb`](deep_learning.ipynb) |
-| Exporting notebook to script | [`train.py`](train.py) |
-| Reproducibility | [Section 5](#5-run-it), committed data |
-| Model deployment | [Section 6](#6-the-service), [`predict.py`](predict.py) |
-| Dependencies and environment | [Section 5](#5-run-it), `pyproject.toml`, `uv.lock` |
-| Containerization | [Section 7](#7-docker), [`Dockerfile`](Dockerfile) |
-| Cloud deployment | [Section 8](#8-deployment), [`deploy/kubernetes/`](deploy/kubernetes) |
+| Evaluation criterion         | Where                                                                                        |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| Problem description          | [Section 1](#1-problem)                                                                       |
+| EDA                          | [Section 3](#3-exploratory-data-analysis), notebook sections 1–6                             |
+| Model training               | [Section 4](#4-models), notebook sections 7–9, [`deep_learning.ipynb`](deep_learning.ipynb) |
+| Exporting notebook to script | [`train.py`](train.py)                                                                      |
+| Reproducibility              | [Section 5](#5-run-it), committed data                                                        |
+| Model deployment             | [Section 6](#6-the-service), [`predict.py`](predict.py)                                      |
+| Dependencies and environment | [Section 5](#5-run-it), `pyproject.toml`, `uv.lock`                                       |
+| Containerization             | [Section 7](#7-docker), [`Dockerfile`](Dockerfile)                                           |
+| Cloud deployment             | [Section 8](#8-deployment), [`deploy/kubernetes/`](deploy/kubernetes)                        |
 
 ## Attribution
 
