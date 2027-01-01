@@ -2,6 +2,8 @@
 
 ChargeHex estimates, for any location in Germany, the probability that **at least one new public EV charging device starts operating nearby within the next 12 months**. It combines the official charging register with census data, OpenStreetMap and satellite land cover on a grid of hexagons, and serves the forecast as a web map and an API.
 
+This is a capstone project for the [Machine Learning Zoomcamp](https://github.com/DataTalksClub/machine-learning-zoomcamp), a free course by [DataTalks.Club](https://datatalks.club/).
+
 [![Demo: forecasts for Hamburg, a rural area and all of Germany](images/demo.gif)](images/demo.mp4)
 
 *Click the animation for the [demo video](images/demo.mp4) (37 seconds, no sound).*
